@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.2](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.3.1...v0.3.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **backend:** build the image on Alpine to pass the Trivy gate ([a43a430](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/a43a4308e12a4246f4923c164010cd85ee8270e7))
+* **backend:** run as non-root and limit requests ([e5b8865](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/e5b8865b84da5bda7e18755f28eb05669a8b6bfa))
+* **deps:** upgrade cross-spawn to 7.1.2 (GHSA-ghv9-86vm-4v8m) ([78504f6](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/78504f639f7a4e5cb5ac87ebc7d899e719264a52))
+* **deps:** upgrade vue-i18n and pytest for security advisories ([c9e37cc](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/c9e37cc00cafc2088db277132c0220bec33409f2))
+* **frontend:** neutralize CSV formulas and keep http(s) links only ([64b20fd](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/64b20fd9929a0c2d5c6ce08029ced1a296ce7326))
+* **frontend:** send security headers from nginx ([e119840](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/e119840b0b7d28e89aa5d944f01c7c76ad01d924))
+
 ## [0.3.1](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.3.0...v0.3.1) (2026-11-25)
 
 
