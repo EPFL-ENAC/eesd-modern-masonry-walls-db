@@ -8,20 +8,54 @@ compares it with the dataset on that branch.
 
 import logging
 import time
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 
 import httpx
-from enacit4r_contrib.api import contribution_router
+from enacit4r_contrib.api import contribution_router, default_client_key
 from enacit4r_contrib.github import GitHubRepo
 from enacit4r_contrib.pipeline import Pipeline
 from enacit4r_contrib.repo import Repo
 from enacit4r_contrib.sinks import GitHubPRSink
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Request
 from mmw_data.validate import ALLOW, SKIP, make_validator
 
 log = logging.getLogger(__name__)
 
 DATASET_TTL = 600.0  # seconds
+RATE_LIMIT = (30, 60)  # requests, seconds: per client, /validate and /contributions
+# The library's cap on the files of one upload (200 MiB), plus the multipart framing.
+MAX_BODY_BYTES = 201 * 2**20
+
+
+def request_limits(
+    rate_limit: tuple[int, int] = RATE_LIMIT, max_body: int = MAX_BODY_BYTES
+) -> Callable[[Request], None]:
+    """Refuse a declared body over `max_body` (413) and a client over the rate (429).
+
+    The library limits /contributions (10 per hour) and counts the bytes it
+    reads. This also covers /validate, and refuses a large body before
+    Starlette spools it to disk.
+    """
+    max_requests, window = rate_limit
+    # ponytail: kept in this process and never pruned, as in the library. Use
+    # a shared store (Redis) with several replicas. A body without a
+    # Content-Length passes: the ingress caps that one.
+    seen: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(request: Request) -> None:
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > max_body:
+            raise HTTPException(413, f"Upload too large (max {max_body} bytes)")
+        now = time.monotonic()
+        hits = seen[default_client_key(request)]
+        while hits and hits[0] <= now - window:
+            hits.popleft()
+        if len(hits) >= max_requests:
+            raise HTTPException(429, "Too many requests. Try again later.")
+        hits.append(now)
+
+    return check
 
 
 def dataset_url(settings) -> str:
@@ -104,6 +138,8 @@ def contribution_routes(
         sink,
         max_open=settings.contributions_max_open,
     )
-    return contribution_router(
-        pipeline, enabled=repo is not None, allow=ALLOW, skip=SKIP
+    router = APIRouter(dependencies=[Depends(request_limits())])
+    router.include_router(
+        contribution_router(pipeline, enabled=repo is not None, allow=ALLOW, skip=SKIP)
     )
+    return router

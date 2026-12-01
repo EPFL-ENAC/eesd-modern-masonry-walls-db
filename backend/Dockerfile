@@ -31,4 +31,6 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     ROOT_PATH=/api
 
+# nobody: the app writes no file, uploads spool to /tmp.
+USER 65534
 CMD [ "uvicorn", "modernmasonrydatabase.main:app", "--host", "0.0.0.0", "--port", "8000" ]

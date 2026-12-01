@@ -136,3 +136,12 @@ async def test_photos_are_skipped_not_committed():
     skipped = [i for i in r.json()["issues"] if i["file"].startswith("07_")]
     assert [i["severity"] for i in skipped] == ["warning"]
     assert not any(p.endswith(".jpg") for p in repo.commits[0]["files"])
+
+
+async def test_requests_are_limited():
+    async with _client() as c:
+        r = await c.post("/validate", headers={"content-length": str(300 * 2**20)})
+        assert r.status_code == 413
+        codes = [(await c.post("/validate")).status_code for _ in range(31)]
+    assert codes[:30] == [200] * 30
+    assert codes[30] == 429
