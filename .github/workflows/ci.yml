@@ -14,21 +14,20 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6 # version from packageManager in package.json
       - uses: actions/setup-node@v4
         with:
           node-version: "lts/*"
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
       # The dataset lives in EPFL-ENAC/eesd-modern-masonry-walls-data.
       - run: SKIP_LFS=1 DATA_REF=dev bash scripts/fetch-data.sh
-      - run: pnpm convert
-      - run: pnpm run type-check
-      - run: pnpm run lint
-      - run: pnpm run format:check
-      - run: pnpm run test:unit run
-      - run: pnpm run build
+      - run: npm run convert
+      - run: npm run type-check
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run test:unit -- run
+      - run: npm run build
   backend:
     runs-on: ubuntu-latest
     defaults:

@@ -10,15 +10,15 @@ conventions (`it4r-agent-kit`); this file only adds what is specific here.
 - The dataset lives in EPFL-ENAC/eesd-modern-masonry-walls-data, under `data/`
   (photos in git-lfs). Its CSVs are the master copy (no xlsx). This repository
   holds no dataset. `make data` copies it into `frontend/public/data/` and runs
-  `pnpm convert`, which writes `frontend/src/assets/data/*.json`. Git ignores
+  `npm run convert`, which writes `frontend/src/assets/data/*.json`. Git ignores
   both. Run `make data` before tests and type-check. Corrections and ingests
   happen in the data repository.
 - CSVs are UTF-8 with a BOM (Windows Excel needs it), the dataset's and every one
   the browser generates. `scripts/export-csv.py` only imports a workbook once.
-  `pnpm convert` rejects a BOM-less CSV.
+  `npm run convert` rejects a BOM-less CSV.
 - The Pavia [VI] and EPFL [VII] bilinear columns share their names (`Vbil+`, `δu+`…):
   read values by `Field.key` (EPFL keys end in ` [VII]`, see `METHOD_SUFFIX`), never by name.
-- Photos show as WebP web versions (`pnpm optimize-images`, `src/lib/photos.ts`);
+- Photos show as WebP web versions (`npm run optimize-images`, `src/lib/photos.ts`);
   downloads and exports keep the originals.
 - `src/api/dataset.ts` is the only module that reads the dataset.
 - Derivations (drift, τ, bins, `fm_group`…) live in `src/lib/derive.ts`, ported

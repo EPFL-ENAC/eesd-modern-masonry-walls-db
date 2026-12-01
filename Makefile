@@ -3,14 +3,14 @@
 help:                   ## Show available targets
 	@grep -E '^[a-zA-Z_%-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
-install:                ## pnpm (git hooks) + backend + frontend deps
-	pnpm install
+install:                ## npm (git hooks) + backend + frontend deps
+	npm install
 	$(MAKE) -C backend install
 	$(MAKE) -C frontend install
 
-data:                   ## DATA_REF=dev SKIP_LFS=0: copy the dataset into frontend/public/data, then pnpm convert
+data:                   ## DATA_REF=dev SKIP_LFS=0: copy the dataset into frontend/public/data, then npm run convert
 	bash frontend/scripts/fetch-data.sh
-	pnpm -C frontend convert
+	npm --prefix frontend run convert
 
 dev-all:                ## backend + frontend in this terminal, Ctrl-C stops both
 	$(MAKE) -j2 --no-print-directory dev-backend dev-frontend

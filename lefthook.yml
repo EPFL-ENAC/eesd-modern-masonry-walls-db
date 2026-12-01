@@ -5,7 +5,7 @@ min_version: 1.7.0
 commit-msg:
   commands:
     commitlint:
-      run: pnpm exec commitlint --edit {1}
+      run: npx --no -- commitlint --edit {1}
 
 pre-commit:
   parallel: true
@@ -13,13 +13,13 @@ pre-commit:
     - name: frontend-eslint
       glob: "frontend/**/*.{js,cjs,mjs,ts,cts,mts,vue}"
       root: "frontend/"
-      run: pnpm exec eslint --fix {staged_files}
+      run: npx --no -- eslint --fix {staged_files}
       stage_fixed: true
 
     - name: frontend-prettier
       glob: "frontend/**/*.{js,cjs,mjs,ts,cts,mts,vue,css,scss,html,json,md,yml,yaml}"
       root: "frontend/"
-      run: pnpm exec prettier --write --ignore-unknown {staged_files}
+      run: npx --no -- prettier --write --ignore-unknown {staged_files}
       stage_fixed: true
 
     - name: backend-pre-commit
@@ -37,7 +37,7 @@ pre-push:
       run: >-
         test -f src/assets/data/specimens.json
         || { echo "No dataset here: run 'make data' first (it fetches eesd-modern-masonry-walls-data)."; exit 1; };
-        pnpm run type-check
+        npm run type-check
 
     - name: backend-pre-commit-all
       root: "backend/"

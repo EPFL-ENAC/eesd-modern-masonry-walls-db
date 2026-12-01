@@ -26,7 +26,7 @@ FastAPI), to check and send a contribution.
 
 You need:
 
-- [Node](https://nodejs.org) 26 and [pnpm](https://pnpm.io) 11
+- [Node](https://nodejs.org) 26
 - [uv](https://docs.astral.sh/uv/) for the backend
 - [git-lfs](https://git-lfs.com) for the photos of the dataset. `make data`
   sets it to HTTP/1.1 for ENAC-IT's LFS server. Over HTTP/2 its downloads break
@@ -54,10 +54,10 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org)
 
 The dataset lives in [EPFL-ENAC/eesd-modern-masonry-walls-data](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data), under `data/`.
 `make data` (`frontend/scripts/fetch-data.sh`) copies it into
-`frontend/public/data/`, then runs `pnpm convert`. Git ignores both folders
+`frontend/public/data/`, then runs `npm run convert`. Git ignores both folders
 below. `DATA_REF` selects the branch or tag of the data repository (default
 `dev`). `SKIP_LFS=1` keeps the photos as LFS pointer files, which is enough
-for `pnpm convert` and the tests. `frontend/public/data/.data-ref` records the
+for `npm run convert` and the tests. `frontend/public/data/.data-ref` records the
 data commit.
 
 - The dev site takes the `dev` branch of the data repository (test data).
@@ -66,14 +66,14 @@ data commit.
 
 ```text
 frontend/public/data/ (copy of data/)                    frontend/src/assets/data/
-*.csv ─────────────────────────────────── pnpm convert ─────▶ *.json ──▶ bundled in the app
+*.csv ─────────────────────────────────── npm run convert ──▶ *.json ──▶ bundled in the app
 02_fd_curve/ … 06_bilinear_curve_EPFL/*.csv ── served as /data/… ──▶ loaded by the F-d chart
 07_fig_setup/ … 10_fig_cracks/*.jpg ── optimize-images ──▶ -512.webp, -1920.webp (shown)
 ```
 
 - The site serves the files in `frontend/public/data/` as they are, so every
   download is the original file.
-- `pnpm convert` (`frontend/scripts/convert-data.ts`) turns the CSVs into the
+- `npm run convert` (`frontend/scripts/convert-data.ts`) turns the CSVs into the
   JSON the app bundles. It refuses a dataset whose columns, references, flags
   or files disagree.
 - Photos are git-lfs objects. The site shows their WebP web versions.

@@ -1,5 +1,5 @@
 /**
- * The 24/09/2026 dataset (198 specimens) as `pnpm convert` wrote it then: the
+ * The 24/09/2026 dataset (198 specimens) as `npm run convert` wrote it then: the
  * data build_charts.py and the design's numbers come from. Later deliveries
  * change the counts, not the logic these numbers check.
  */
