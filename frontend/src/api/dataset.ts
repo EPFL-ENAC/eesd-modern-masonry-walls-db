@@ -10,7 +10,14 @@ import type { Field, Meta, Reference, Specimen } from './types.ts'
 
 export const rows = (specimensJson as Specimen[]).map(derive)
 export const fields = fieldsJson as Field[]
-export const references = referencesJson as Reference[]
+/** Links come from the dataset: keep http(s) only, so a `javascript:` URL never reaches an href. */
+export const httpUrl = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url : null)
+export const references = (referencesJson as Reference[]).map((r) => ({
+  ...r,
+  linkDocument: httpUrl(r.linkDocument),
+  linkData: httpUrl(r.linkData),
+  figLink: httpUrl(r.figLink)
+}))
 export const meta = metaJson as Meta
 
 export const byId = new Map(rows.map((r) => [r.id, r]))

@@ -32,10 +32,15 @@ export function parseCsv(text: string): string[][] {
   return rows
 }
 
-/** One CSV line per row, quoting only when needed. */
+/**
+ * One CSV line per row, quoting only when needed. Excel and LibreOffice run a
+ * cell that starts with = + - @ as a formula: a leading ' keeps it as text.
+ * Numbers (-0.5) stay as they are.
+ */
 export function toCsv(rows: readonly (readonly (string | number | null)[])[]): string {
   const cell = (v: string | number | null) => {
-    const s = v == null ? '' : String(v)
+    const raw = v == null ? '' : String(v)
+    const s = /^[=+\-@\t\r]/.test(raw) && !Number.isFinite(Number(raw)) ? `'${raw}` : raw
     return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
   }
   return rows.map((r) => r.map(cell).join(',')).join('\n') + '\n'
