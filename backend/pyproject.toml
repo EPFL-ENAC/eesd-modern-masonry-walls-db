@@ -6,7 +6,7 @@ license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-  "fastapi>=0.115,<0.116",
+  "fastapi>=0.115,<0.166",
   "pydantic>=2,<3",
   "dynaconf>=3.1.7,<4",
   "uvicorn>=0.30,<1",
