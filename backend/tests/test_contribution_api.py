@@ -1,5 +1,6 @@
 import csv
 import io
+from collections import deque
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,11 @@ from fastapi import FastAPI
 from mmw_data.validate import DATABASE_CSV, main
 
 from modernmasonrydatabase.config import settings
-from modernmasonrydatabase.contribution_api import contribution_routes
+from modernmasonrydatabase.contribution_api import (
+    BodyLimit,
+    contribution_routes,
+    prune,
+)
 
 # From the data repository: the 4 header rows, the row of N_id 227 with its
 # curve CSVs, and the row of N_id 1. Row 1 leaves "Crack measurements" blank,
@@ -140,8 +145,37 @@ async def test_photos_are_skipped_not_committed():
 
 async def test_requests_are_limited():
     async with _client() as c:
-        r = await c.post("/validate", headers={"content-length": str(300 * 2**20)})
-        assert r.status_code == 413
         codes = [(await c.post("/validate")).status_code for _ in range(31)]
     assert codes[:30] == [200] * 30
     assert codes[30] == 429
+
+
+def test_idle_clients_are_pruned():
+    seen = {"idle": deque([1.0]), "empty": deque(), "active": deque([1.0, 9.0])}
+    prune(seen, cutoff=5.0)
+    assert list(seen) == ["active"]
+
+
+async def test_large_bodies_are_refused():
+    body = (
+        b'--b\r\nContent-Disposition: form-data; name="files"; filename="x/a.csv"'
+        b"\r\n\r\n" + b"x" * 2000 + b"\r\n--b--\r\n"
+    )
+
+    async def chunks():  # no Content-Length: sent chunked
+        for i in range(0, len(body), 600):
+            yield body[i : i + 600]
+
+    app = FastAPI()
+    app.add_middleware(BodyLimit, max_bytes=1000)
+    app.include_router(contribution_routes(_settings(), None, None))
+    multipart = {"content-type": "multipart/form-data; boundary=b"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        r = await c.post("/validate", headers=multipart, content=body)
+        assert r.status_code == 413
+        r = await c.post("/validate", headers=multipart, content=chunks())
+        assert r.status_code == 413, r.text
+        assert "too large" in r.json()["detail"]
+        assert (await c.post("/validate")).status_code == 200

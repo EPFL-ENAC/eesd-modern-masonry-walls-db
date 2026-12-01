@@ -18,7 +18,9 @@ from enacit4r_contrib.pipeline import Pipeline
 from enacit4r_contrib.repo import Repo
 from enacit4r_contrib.sinks import GitHubPRSink
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from mmw_data.validate import ALLOW, SKIP, make_validator
+from starlette.datastructures import Headers
 
 log = logging.getLogger(__name__)
 
@@ -28,26 +30,65 @@ RATE_LIMIT = (30, 60)  # requests, seconds: per client, /validate and /contribut
 MAX_BODY_BYTES = 201 * 2**20
 
 
-def request_limits(
-    rate_limit: tuple[int, int] = RATE_LIMIT, max_body: int = MAX_BODY_BYTES
-) -> Callable[[Request], None]:
-    """Refuse a declared body over `max_body` (413) and a client over the rate (429).
+class BodyLimit:
+    """ASGI middleware: answer 413 to a request body over `max_bytes`.
 
-    The library limits /contributions (10 per hour) and counts the bytes it
-    reads. This also covers /validate, and refuses a large body before
-    Starlette spools it to disk.
+    It counts the bytes as they arrive, so a body sent without a
+    Content-Length (chunked) is refused too, before Starlette spools more of
+    it to disk.
+    """
+
+    def __init__(self, app, max_bytes: int = MAX_BODY_BYTES):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        detail = f"Upload too large (max {self.max_bytes} bytes)"
+        length = Headers(scope=scope).get("content-length", "")
+        if length.isdigit() and int(length) > self.max_bytes:
+            await JSONResponse({"detail": detail}, 413)(scope, receive, send)
+            return
+        read = 0
+
+        async def counted():
+            nonlocal read
+            message = await receive()
+            if message["type"] == "http.request":
+                read += len(message.get("body", b""))
+                if read > self.max_bytes:
+                    # Raised inside the route that reads the body: FastAPI
+                    # turns it into the 413 response.
+                    raise HTTPException(413, detail)
+            return message
+
+        await self.app(scope, counted, send)
+
+
+def prune(seen: dict[str, deque[float]], cutoff: float) -> None:
+    """Drop the clients with no request since `cutoff`."""
+    for key in [k for k, hits in seen.items() if not hits or hits[-1] <= cutoff]:
+        del seen[key]
+
+
+def request_limits(
+    rate_limit: tuple[int, int] = RATE_LIMIT, max_clients: int = 10_000
+) -> Callable[[Request], None]:
+    """Refuse a client over the rate (429), on /validate and /contributions.
+
+    The library limits /contributions only (10 per hour).
     """
     max_requests, window = rate_limit
-    # ponytail: kept in this process and never pruned, as in the library. Use
-    # a shared store (Redis) with several replicas. A body without a
-    # Content-Length passes: the ingress caps that one.
+    # ponytail: kept in this process, so each replica counts on its own. Use a
+    # shared store (Redis) if several replicas must share one limit.
     seen: dict[str, deque[float]] = defaultdict(deque)
 
     def check(request: Request) -> None:
-        length = request.headers.get("content-length", "")
-        if length.isdigit() and int(length) > max_body:
-            raise HTTPException(413, f"Upload too large (max {max_body} bytes)")
         now = time.monotonic()
+        if len(seen) > max_clients:
+            prune(seen, now - window)
         hits = seen[default_client_key(request)]
         while hits and hits[0] <= now - window:
             hits.popleft()
