@@ -69,3 +69,18 @@ updates:
     labels:
       - "dependencies"
       - "dev"
+
+  # Actions are pinned by commit SHA (a tag can move): this keeps the SHA and
+  # its version comment up to date.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    target-branch: "dev"
+    cooldown:
+      default-days: 7
+    assignees:
+      - "guilbep"
+    labels:
+      - "dependencies"
+      - "dev"

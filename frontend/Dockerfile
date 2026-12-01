@@ -1,7 +1,9 @@
 # ==============================================================================
 # Build stage
 # ==============================================================================
-FROM node:26.5.0-alpine AS build
+# Images are pinned by digest: a tag can move to other content. Dependabot
+# (docker) updates tag and digest together.
+FROM node:26.5.0-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS build
 
 WORKDIR /app
 
@@ -16,7 +18,7 @@ RUN npm run build
 # ==============================================================================
 # Production stage: unprivileged nginx on 8080
 # ==============================================================================
-FROM nginx/nginx-unprivileged:stable-alpine-slim
+FROM nginx/nginx-unprivileged:stable-alpine-slim@sha256:bb9e3d088ffe714630d4b7bc8f76dd27dd905b24c4436819069555db5fd81e00
 
 # The alpine base lags Alpine's package repo: take every fixed package.
 USER root
