@@ -1,11 +1,9 @@
-FROM python:3.12-slim AS build-stage
+FROM python:3.12-alpine AS build-stage
 WORKDIR /app
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 # uv needs git to fetch git dependencies (enacit4r-contrib, once published).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache git
 
 # Layer 1: deps only, cached until pyproject.toml / uv.lock change
 COPY pyproject.toml uv.lock /app/
@@ -18,7 +16,11 @@ RUN uv pip install --no-deps . \
     && test -d /app/.venv/lib/python3.12/site-packages/modernmasonrydatabase
 
 
-FROM python:3.12-slim AS production-stage
+# Alpine, not Debian slim: Debian leaves HIGH CVEs without a fix (openssl,
+# util-linux, sqlite), which fail the Trivy gate of the deploy workflow.
+FROM python:3.12-alpine AS production-stage
+# The alpine base lags Alpine's package repo: take every fixed package.
+RUN apk upgrade --no-cache
 EXPOSE 8000
 WORKDIR /app
 COPY --from=build-stage /app/.venv /app/.venv
