@@ -2,7 +2,7 @@
 
 The parts of [EPFL-ENAC/epfl-design-skill](https://github.com/EPFL-ENAC/epfl-design-skill)
 this app uses, copied unchanged from commit `55fc0a8b7fcff0bf5533923a88ed66ab41023c8d`.
-That repository is private, so a GitHub dependency on it breaks `pnpm install`
+That repository is private, so a GitHub dependency on it breaks `npm ci`
 in CI and in the Docker build. `quasar.config.js` aliases `epfl-design-system`
 here, so imports read as they would from the package.
 
