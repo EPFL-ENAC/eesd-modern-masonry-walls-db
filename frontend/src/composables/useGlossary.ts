@@ -13,6 +13,8 @@ const FIELD: Record<string, string> = {
   bin_H0_H: 'H0/H',
   s0: 'σ0',
   bin_sigma0: 'σ0',
+  alr: 'ALR',
+  bin_ALR: 'ALR',
   bin_fm: 'fm,c',
   bin_drift_u: 'δu',
   δpeak: 'δVmax'

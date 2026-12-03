@@ -10,10 +10,20 @@ export function num(v: string | null | undefined): number {
   return v == null || v.trim() === '' ? NaN : Number(v)
 }
 
-/** A value as the site shows it: numbers to 3 decimals at most (#33). Downloads keep the raw value. */
-export function display(v: string | null | undefined): string {
+/** x rounded to d decimals, half away from zero: 0.125 → 0.13 and 1.005 → 1.01, where toFixed gives 1.00. */
+export function roundTo(x: number, d: number): number {
+  const r = Math.sign(x) * Number(`${Math.round(Number(`${Math.abs(x)}e${d}`))}e-${d}`)
+  return Number.isNaN(r) ? Number(x.toFixed(d)) : r // |x| already in exponent form (1e-7)
+}
+
+/**
+ * A value as the site shows it: a number rounded to the field's decimals, else to
+ * 3 decimals at most (#33). Downloads and exports keep the raw value.
+ */
+export function display(v: string | null | undefined, decimals?: number): string {
   const n = num(v)
-  return Number.isNaN(n) ? (v ?? '') : String(round3(n))
+  if (Number.isNaN(n)) return v ?? ''
+  return decimals == null ? String(roundTo(n, 3)) : roundTo(n, decimals).toFixed(decimals)
 }
 
 /** Mean of the + and − directions, ignoring a missing one (pandas mean(axis=1)). */
@@ -58,6 +68,8 @@ export const ORDERS = {
   bin_H0_H: ['< 0.5', '= 0.5', '0.5–1.0', '= 1.0', '> 1.0', NA],
   bin_H: ['< 1.5', '1.5–2.0', '2.0–2.5', '≥ 2.5'],
   bin_sigma0: ['< 0.5', '0.5–1.0', '1.0–1.5', '≥ 1.5', NA],
+  // handoff-Q11: ALR bin edges are ours (the dataset's quartiles, rounded), EESD to confirm.
+  bin_ALR: ['< 0.05', '0.05–0.10', '0.10–0.20', '≥ 0.20', NA],
   bin_H_L: ['< 1', '1–1.5', '≥ 1.5'],
   bin_fm: ['< 5', '5–10', '≥ 10', NA],
   bin_drift_u: ['< 0.3', '0.3–0.6', '0.6–1.0', '≥ 1.0', NA]
@@ -68,6 +80,7 @@ const bin = {
   H: binner([1.5, 2, 2.5], ORDERS.bin_H.slice()),
   // σ₀ replaces the handoff's assumed ALR = σ₀/fm (open question 1, answered).
   sigma0: binner([0.5, 1, 1.5], ORDERS.bin_sigma0.slice(0, -1)),
+  ALR: binner([0.05, 0.1, 0.2], ORDERS.bin_ALR.slice(0, -1)),
   H_L: binner([1, 1.5], ORDERS.bin_H_L.slice()),
   fm: binner([5, 10], ORDERS.bin_fm.slice(0, -1)),
   drift_u: binner([0.3, 0.6, 1], ORDERS.bin_drift_u.slice(0, -1))
@@ -84,6 +97,7 @@ export function derive({ id, values, files }: Specimen) {
   const t = v('t')
   const H0_H = v('H0/H')
   const sigma0 = v('σ0')
+  const ALR = v('ALR')
   const fm = v('fm,c')
   const drift_u = pm('δu')
   const Vmax = pm('Vmax')
@@ -103,6 +117,7 @@ export function derive({ id, values, files }: Specimen) {
     t,
     H0_H,
     sigma0,
+    ALR,
     fm,
     Em: v('Em'),
     H_L: H / L,
@@ -117,6 +132,7 @@ export function derive({ id, values, files }: Specimen) {
     bin_H0_H: binH0H(H0_H),
     bin_H: bin.H(H),
     bin_sigma0: bin.sigma0(sigma0),
+    bin_ALR: bin.ALR(ALR),
     bin_H_L: bin.H_L(H / L),
     bin_fm: bin.fm(fm),
     bin_drift_u: bin.drift_u(drift_u)

@@ -45,7 +45,7 @@
             @keydown.enter="open(r.id)"
           >
             <td v-for="(f, i) in columns" :key="f.n" class="td" :class="cellClass(f, i)">
-              {{ display(r.values[f.key]) }}
+              {{ display(r.values[f.key], f.decimals) }}
             </td>
           </tr>
           <tr v-if="!rows.length">

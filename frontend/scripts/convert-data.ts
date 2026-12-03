@@ -74,13 +74,26 @@ function readFields(dir: string, header: string[], categories: string[]): Field[
     'Units',
     'Definition'
   ])
+  // Optional "Decimals" column: how many decimals the site shows for the field (empty: 3 at most).
+  const [head, ...raw] = read(dir, 'ModernMasonryDatabase_EIA_Fields.csv')
+  const at = head!.findIndex((h) => h.trim() === 'Decimals')
+  const decimals = raw.map((r) => {
+    const cell = r[at]?.trim() ?? ''
+    if (!cell) return undefined
+    return /^\d$/.test(cell) ? Number(cell) : fail(`Fields.csv Decimals "${cell}" is not 0 to 9`)
+  })
   const cats = fillForward(rows.map((r) => r.Category!))
   const descriptions = fillForward(rows.map((r) => r['Category description']!))
   // Pavia [VI] and EPFL [VII] share their names (Vbil+, δe+…): a name is only unique per category.
   const byName = new Map(
     rows.map((r, i) => [
       `${cats[i]}|${r.Name}`,
-      { units: r.Units!, definition: r.Definition!, description: descriptions[i]! }
+      {
+        units: r.Units!,
+        definition: r.Definition!,
+        description: descriptions[i]!,
+        decimals: decimals[i]
+      }
     ])
   )
   assertUtf8(
@@ -108,7 +121,8 @@ function readFields(dir: string, header: string[], categories: string[]): Field[
       categoryDescription: row.description,
       name,
       units: row.units,
-      definition: row.definition
+      definition: row.definition,
+      ...(row.decimals !== undefined && { decimals: row.decimals })
     }
   })
 }

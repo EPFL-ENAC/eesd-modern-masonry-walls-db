@@ -18,7 +18,7 @@
                 type="button"
                 class="layer"
                 :aria-pressed="isOn(l)"
-                @click="on[l.id] = !isOn(l)"
+                @click="toggleLayer(l)"
               >
                 <span class="line" :style="swatch(l)" />
                 {{ label(l) }}
@@ -67,7 +67,7 @@
             type="button"
             :aria-pressed="method === m"
             :disabled="!available.includes(m)"
-            @click="method = m"
+            @click="pickMethod(m)"
           >
             {{ t(`specimen.methods.${m}`) }}
           </button>
@@ -149,9 +149,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { format } from 'echarts/core'
 import type { EChartsOption, SeriesOption } from 'echarts'
 import { loadCurve, type Curve } from '../../api/dataset.ts'
-import { VChart } from '../../charts/echarts.ts'
+import { VChart, darkTooltip } from '../../charts/echarts.ts'
 import {
   METHODS,
   METHOD_SUFFIX,
@@ -253,11 +254,23 @@ const available = computed(() =>
 
 const mode = ref<Mode>('Vd')
 const method = ref<Method>(available.value[0] ?? 'Pavia')
-/** Toggled layers by id; by default the F-d curve and the first method's global curves (Pavia). */
+/** Toggled layers by id; by default the F-d curve and the first method's global curves (EPFL, else Pavia). */
 const on = reactive<Record<string, boolean>>({})
 const isOn = (l: Layer) =>
   on[l.id] ?? (l.kind === 'fd' || (l.method === available.value[0] && l.cycle == null))
 const drawn = computed(() => layers.value.filter(isOn))
+// "Points from" and the layers go together, so points sit on the curves of their method.
+/** Points from m: draw m's envelope and bilinear, hide the other method's curves. */
+function pickMethod(m: Method) {
+  method.value = m
+  for (const l of layers.value) if (l.method) on[l.id] = l.method === m && l.cycle == null
+}
+/** A layer switched on moves the points to its method, unless the points' method still has a curve drawn. */
+function toggleLayer(l: Layer) {
+  on[l.id] = !isOn(l)
+  if (on[l.id] && l.method && !drawn.value.some((d) => d.method === method.value))
+    method.value = l.method
+}
 
 const label = (l: Layer) =>
   l.cycle ? t(`specimen.layer.${l.kind}Cycle`, { n: l.cycle }) : t(`specimen.layer.${l.kind}`)
@@ -336,14 +349,22 @@ const option = computed<EChartsOption>(() => {
   const line = (c: Curve) => c.d.map((d, i) => map(d, c.V[i]!))
   const series: SeriesOption[] = []
   for (const l of drawn.value) {
-    const lineStyle = {
-      color: cssColor(l.token),
-      width: l.width,
-      ...(l.dashed && { type: [6, 4] })
-    }
+    const color = cssColor(l.token)
+    const lineStyle = { color, width: l.width, ...(l.dashed && { type: [6, 4] }) }
     for (const f of l.files) {
       const c = curves.value.get(f)
-      if (c) series.push({ type: 'line', data: line(c), symbol: 'none', silent: true, lineStyle })
+      if (!c) continue
+      series.push({
+        type: 'line',
+        name: legend(l),
+        data: line(c),
+        // Points show under the cursor only: they carry the tooltip.
+        symbol: 'circle',
+        symbolSize: 7,
+        itemStyle: { color, opacity: 0 },
+        emphasis: { itemStyle: { opacity: 1 } },
+        lineStyle
+      })
     }
   }
   for (const p of ['yield', 'max', 'ultimate'] as const) {
@@ -351,9 +372,16 @@ const option = computed<EChartsOption>(() => {
     const m = MARKERS[p]
     series.push({
       type: 'scatter',
+      name:
+        p === 'max'
+          ? t('specimen.points.max')
+          : t('specimen.legendItem', {
+              method: t(`specimen.methods.${method.value}`),
+              layer: t(`specimen.points.${p}`)
+            }),
       symbol: m.symbol,
       symbolSize: m.size,
-      silent: true,
+      z: 3,
       itemStyle: {
         color: cssColor(m.token),
         borderColor: cssColor('--epfl-white'),
@@ -406,6 +434,14 @@ const option = computed<EChartsOption>(() => {
     animation: false,
     textStyle: { fontFamily: getComputedStyle(document.body).fontFamily },
     grid: { left: 64, right: 16, top: 16, bottom: 48 },
+    tooltip: {
+      ...darkTooltip(),
+      formatter: (p) => {
+        const { seriesName, value } = p as { seriesName: string; value: [number, number] }
+        const [x, y] = value.map((v) => v.toFixed(mode.value === 'Vd' ? 1 : 2).replace('-', '−'))
+        return `<b>${format.encodeHTML(seriesName)}</b><br>${t(`specimen.tip.${mode.value}`, { x, y })}`
+      }
+    },
     xAxis: axis(t(`specimen.xAxis.${mode.value}`), extent(0)),
     yAxis: axis(t(`specimen.yAxis.${mode.value}`), extent(1)),
     series

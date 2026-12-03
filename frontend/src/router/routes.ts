@@ -35,7 +35,8 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../pages/DocumentationPage.vue')
       },
       { path: 'submit', name: 'submit', component: () => import('../pages/SubmitPage.vue') },
-      { path: 'others', name: 'others', component: () => import('../pages/OthersPage.vue') }
+      { path: 'others', name: 'others', component: () => import('../pages/OthersPage.vue') },
+      { path: 'about', name: 'about', component: () => import('../pages/AboutPage.vue') }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/' }

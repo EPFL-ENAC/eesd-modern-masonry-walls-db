@@ -163,14 +163,19 @@ describe('committed JSON', () => {
 
 describe('display()', () => {
   it('rounds numbers to 3 decimals and leaves text as it is', () => {
-    expect(['135.601465754327', '0.2', '2014', '25-55%', 'solid', '', null].map(display)).toEqual([
-      '135.601',
-      '0.2',
-      '2014',
-      '25-55%',
-      'solid',
-      '',
-      ''
-    ])
+    expect(
+      ['135.601465754327', '0.2', '2014', '25-55%', 'solid', '', null].map((v) => display(v))
+    ).toEqual(['135.601', '0.2', '2014', '25-55%', 'solid', '', ''])
+  })
+
+  it('rounds to the decimals of the field, half away from zero, not truncated', () => {
+    expect(display('1.005', 2)).toBe('1.01') // toFixed(2) gives 1.00
+    expect(display('0.125', 2)).toBe('0.13')
+    expect(display('-0.125', 2)).toBe('-0.13')
+    expect(display('0.1749', 2)).toBe('0.17')
+    expect(display('107.46', 0)).toBe('107')
+    expect(display('2', 2)).toBe('2.00')
+    expect(display('25-55%', 2)).toBe('25-55%')
+    expect(display('0.0000001', 3)).toBe('0.000')
   })
 })

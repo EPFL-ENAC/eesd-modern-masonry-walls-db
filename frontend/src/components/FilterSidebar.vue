@@ -101,7 +101,7 @@ const list = (key: Exclude<ListKey, 'has'>): Item => ({ kind: 'list', key })
 const range = (key: RangeKey): Item => ({ kind: 'range', key })
 const GROUPS = [
   { key: 'specimen', items: [list('unit_type'), list('bed'), list('head'), range('h')] },
-  { key: 'test', items: [list('h0h'), range('s0')] },
+  { key: 'test', items: [list('h0h'), range('s0'), range('alr')] },
   { key: 'response', items: [list('fm_group')] }
 ]
 

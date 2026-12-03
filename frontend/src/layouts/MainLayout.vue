@@ -112,7 +112,8 @@ const nav = [
   { to: '/database', label: 'nav.database' },
   { to: '/documentation', label: 'nav.documentation' },
   { to: '/submit', label: 'nav.submit' },
-  { to: '/others', label: 'nav.others' }
+  { to: '/others', label: 'nav.others' },
+  { to: '/about', label: 'nav.about' }
 ]
 </script>
 

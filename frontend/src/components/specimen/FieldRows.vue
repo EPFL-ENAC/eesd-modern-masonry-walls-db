@@ -2,7 +2,11 @@
   <dl class="kv">
     <div v-for="f in list" :key="f.n" class="kv-row">
       <dt><FieldLabel :field="f" units link /></dt>
-      <dd>{{ row.values[f.key] == null ? t('specimen.missing') : display(row.values[f.key]) }}</dd>
+      <dd>
+        {{
+          row.values[f.key] == null ? t('specimen.missing') : display(row.values[f.key], f.decimals)
+        }}
+      </dd>
     </div>
   </dl>
 </template>

@@ -11,7 +11,8 @@
     "database": "Database",
     "documentation": "Documentation",
     "submit": "Submit",
-    "others": "Others"
+    "others": "Other resources",
+    "about": "About"
   },
   "overview": {
     "eyebrow": "Open data · ENAC · EESD",
@@ -21,12 +22,13 @@
     "glossary": "Read the glossary",
     "toFlows": "See how parameters connect ↓",
     "keySpecimens": "wall specimens tested in-plane",
-    "keyReferences": "referenced experimental campaigns",
+    "keyReferences": "experimental campaigns",
     "keyFields": "documented fields per specimen",
     "contains": "What the database contains",
-    "selectHint": "Select a segment to filter the flows below. All {n} specimens shown.",
-    "selectedHint": "{n} of {total} specimens shown.",
-    "clear": "Clear selection",
+    "selectHint": "Select a segment, or a block of the flows, to highlight its specimens in the flows below.",
+    "selectedHint": "{n} of {total} specimens selected.",
+    "clear": "Reset filters",
+    "chip": "{axis}: {value}",
     "seeFlows": "See the flows ↓",
     "notReported": "Not reported",
     "donuts": {
@@ -34,11 +36,12 @@
       "fm_group": "Failure mode",
       "bin_H0_H": "Shear span ratio H₀/H",
       "bin_H": "Height H [m]",
-      "bin_sigma0": "Axial stress σ₀ [MPa]"
+      "bin_sigma0": "Axial stress σ₀ [MPa]",
+      "bin_ALR": "Axial load ratio ALR"
     },
     "connect": "How parameters connect",
     "colourBy": "Colour by unit type",
-    "flowHelp": "Each band is a group of specimens sharing the same categories on adjacent axes. Hover a band to see its count.",
+    "flowHelp": "Each band is a group of specimens sharing the same categories on adjacent axes. Hover a band or a block to see its count and highlight what it connects to. Select a block to highlight its specimens, drag it to move it.",
     "axes": {
       "unit_type": "Unit type",
       "fm_group": "Failure mode",
@@ -49,7 +52,8 @@
       "bin_fm": "fₘ [MPa]",
       "bin_drift_u": "δᵤ [%]"
     },
-    "flowNode": "{n} specimens",
+    "flowNode": "{n} specimens · {pct}% of total",
+    "donutTip": "{n} specimens · {pct}%",
     "flowCount": "{n} specimens · {pct}% of total",
     "flowSummary": "Parallel-sets chart of {n} specimens across unit type, failure mode, height, aspect ratio, shear span ratio, axial stress, masonry strength and ultimate drift"
   },
@@ -77,7 +81,7 @@
   },
   "database": {
     "views": "Database views",
-    "table": "Master data table",
+    "table": "Main data table",
     "visuals": "Data visuals"
   },
   "filters": {
@@ -99,6 +103,7 @@
       "h": "Height H [m]",
       "h0h": "Shear span ratio H₀/H",
       "s0": "Axial stress σ₀ [MPa]",
+      "alr": "Axial load ratio ALR",
       "fm_group": "Failure mode",
       "has": "Data"
     },
@@ -203,7 +208,7 @@
       "curves": "Curves and response",
       "gallery": "Photo and crack gallery",
       "data": "Complete data",
-      "files": "Citations and raw files"
+      "files": "References and raw files"
     },
     "layers": "Layers",
     "layer": {
@@ -218,6 +223,10 @@
     },
     "legendItem": "{method} · {layer}",
     "pointsFrom": "Points from",
+    "tip": {
+      "Vd": "d = {x} mm, V = {y} kN",
+      "tau": "δ = {x} %, τ = {y} MPa"
+    },
     "methods": {
       "Pavia": "Pavia",
       "EPFL": "EPFL"
@@ -312,15 +321,20 @@
     "walls": "{n} / {total} walls ({pct} %)",
     "median": "Median {symbol} {value} %"
   },
+  "about": {
+    "eyebrow": "About",
+    "title": "About the Modern Masonry Database",
+    "text": "The database collects {n} shear and compression tests on modern masonry walls reported in the literature. Data are primarily taken from Morandi et al. (2018) and Morandi & Albanesi (2026), and further complemented.",
+    "sources": "Primary sources",
+    "docs": "Read the documentation"
+  },
   "docs": {
     "title": "Documentation",
     "onThisPage": "On this page",
     "toc": {
-      "about": "About the data",
       "files": "File structure",
       "glossary": "Glossary of fields"
     },
-    "about": "The database collects {n} shear and compression tests on modern masonry walls reported in the literature. Data are primarily taken from Morandi et al. (2018) and Morandi & Albanesi (2026), and further complemented.",
     "filesIntro": "Every file is named after the specimen's N_id, the number that never changes; the N column only counts the rows. Curves are stored as drift [%] and force [kN].",
     "folders": {
       "01_references": "References",
@@ -352,7 +366,8 @@
     "title": "Other projects from the lab",
     "lead": "The Modern Masonry Database is one of the open datasets published by the Earthquake Engineering and Structural Dynamics laboratory.",
     "all": "All EESD datasets",
-    "sisters": "Sister databases",
+    "sisters": "Databases",
+    "software": "Open software contributions",
     "datasets": "Datasets",
     "cards": [
       {
@@ -370,11 +385,20 @@
         "url": "https://mmsdb.epfl.ch/"
       },
       {
-        "kind": "Data descriptor",
-        "title": "Geometrical digital twins of irregular stone masonry walls",
-        "text": "Point clouds and surface meshes of rubble stone masonry walls.",
-        "host": "Scientific Data · Zenodo",
-        "url": "https://doi.org/10.1038/s41597-023-02417-3"
+        "kind": "Web platform",
+        "title": "Stone masonry database",
+        "text": "Shear-compression tests on stone masonry walls, with force-displacement curves, envelopes and bilinearisations.",
+        "host": "eesd-epfl.github.io",
+        "url": "https://eesd-epfl.github.io/StoneMasonryDatabase/index.html"
+      }
+    ],
+    "softwareCards": [
+      {
+        "kind": "Source code",
+        "title": "3D macroelement in OpenSees",
+        "text": "EESD's fork of OpenSees, with the 3D macroelement for masonry walls.",
+        "host": "github.com/eesd-epfl",
+        "url": "https://github.com/eesd-epfl/OpenSees"
       }
     ],
     "groups": [
@@ -495,7 +519,7 @@
     "template": "Template CSV",
     "dictionary": "Data dictionary",
     "guide": "Contribution guide",
-    "p1": "Start from the starter kit: it is the submission folder laid out the way it should be — the template CSV with the database's {n} column headers, and one example file per response type. Fill in one row per specimen (the data dictionary says what each column expects), then drop the whole folder here.",
+    "p1": "Start from the starter kit: it is the submission folder laid out the way it should be — the template CSV with the database's {n} column headers, and one example file per response type. Fill in one row per specimen (the data dictionary says what each column expects), then drop the whole folder here. One submission takes up to 8 specimens: send a larger campaign as several submissions.",
     "p3": "Curves are stored as drift [%] and horizontal force [kN]. Envelopes and bilinear idealisations come as one file per loading direction for each method, Pavia and EPFL; Pavia adds one per loading cycle.",
     "dropTitle": "Drop your submission folder here — or a zip, or CSV files",
     "dropText": "The specimens CSV (ModernMasonryDatabase_EIA_Database.csv), README.txt, and one CSV per specimen and response type, named after the specimen, in its folder: 02_fd_curve, 03_envelope_Pavia to 06_bilinear_curve_EPFL. A .zip or .tar.gz of the folder works too. Photos: attach them later, the curator will ask.",

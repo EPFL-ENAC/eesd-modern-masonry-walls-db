@@ -16,7 +16,7 @@ export const LISTS = {
 export type ListKey = keyof typeof LISTS
 
 /** Min/max inputs: query prefix → the number filtered on. */
-export const RANGES = { h: (r: Row) => r.H, s0: (r: Row) => r.sigma0 }
+export const RANGES = { h: (r: Row) => r.H, s0: (r: Row) => r.sigma0, alr: (r: Row) => r.ALR }
 export type RangeKey = keyof typeof RANGES
 
 export const HAS = ['fd', 'envelope', 'bilinear', 'cracks', 'photos'] as const
@@ -57,7 +57,9 @@ export function parseFilters(query: Query): Filters {
     h_min: bound('h_min'),
     h_max: bound('h_max'),
     s0_min: bound('s0_min'),
-    s0_max: bound('s0_max')
+    s0_max: bound('s0_max'),
+    alr_min: bound('alr_min'),
+    alr_max: bound('alr_max')
   }
 }
 

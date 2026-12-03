@@ -32,7 +32,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ECElementEvent, EChartsOption } from 'echarts'
-import { VChart } from '../charts/echarts.ts'
+import { format } from 'echarts/core'
+import { VChart, darkTooltip } from '../charts/echarts.ts'
 import { cssColor } from '../lib/tokens.ts'
 
 export type DonutItem = { value: string; label: string; count: number; color: string }
@@ -54,6 +55,16 @@ const summary = computed(
 )
 
 const option = computed<EChartsOption>(() => ({
+  // On <body>: the chart is too small to hold its own tooltip.
+  tooltip: {
+    ...darkTooltip(),
+    appendTo: 'body',
+    formatter: (p) => {
+      const { name, value, percent } = p as { name: string; value: number; percent: number }
+      const item = props.items.find((i) => i.value === name)
+      return `<b>${format.encodeHTML(item?.label ?? name)}</b><br>${t('overview.donutTip', { n: value, pct: Math.round(percent) })}`
+    }
+  },
   series: [
     {
       type: 'pie',

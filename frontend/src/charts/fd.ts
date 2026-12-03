@@ -12,9 +12,10 @@ export function toAxes(mode: Mode, r: Pick<Row, 'H' | 'L' | 't'>) {
 
 /**
  * Bilinear idealisation methods (Database categories VI and VII). They share
- * column names; convert-data keys the EPFL ones 'Vbil+ [VII]'.
+ * column names; convert-data keys the EPFL ones 'Vbil+ [VII]'. EPFL comes first:
+ * it is the method a specimen opens on when it has both (EESD, 19.11.2026).
  */
-export const METHODS = ['Pavia', 'EPFL'] as const
+export const METHODS = ['EPFL', 'Pavia'] as const
 export type Method = (typeof METHODS)[number]
 export const METHOD_SUFFIX: Record<Method, string> = { Pavia: '', EPFL: ' [VII]' }
 

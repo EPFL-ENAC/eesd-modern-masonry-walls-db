@@ -3,7 +3,7 @@
     <FilterSidebar v-show="filtersOpen" id="db-filters" />
     <div class="db-main">
       <div class="db-head">
-        <!-- Closed by default; the badge says filters apply while it is. -->
+        <!-- Open by default where the sidebar sits beside the table; the badge says filters apply while it is closed. -->
         <button
           type="button"
           class="epfl-btn epfl-btn-secondary epfl-btn-sm db-filters"
@@ -56,7 +56,8 @@ import { useFilters } from '../composables/useFilters.ts'
 const { t } = useI18n()
 const route = useRoute()
 const { setQuery, chips, filters } = useFilters()
-const filtersOpen = ref(false)
+// Narrow screens stack the sidebar above the table: closed there, so the table shows first.
+const filtersOpen = ref(window.matchMedia('(width > 64rem)').matches)
 // Active filters, the search left out: it shows in its own box.
 const active = computed(() => chips.value.length - (filters.value.q ? 1 : 0))
 // ?specimen=<N_id> opens the specimen in a dialog over either view (HANDOFF §3).

@@ -22,15 +22,7 @@
 }
 
 @layer epfl {
-  // Sequential ramp for ordered bins (HANDOFF §2): --epfl-canard mixed with
-  // white at 20/50/80 %, then canard and canard-dark.
   :root {
-    --chart-seq-1: color-mix(in srgb, var(--epfl-canard) 20%, var(--epfl-white));
-    --chart-seq-2: color-mix(in srgb, var(--epfl-canard) 50%, var(--epfl-white));
-    --chart-seq-3: color-mix(in srgb, var(--epfl-canard) 80%, var(--epfl-white));
-    --chart-seq-4: var(--epfl-canard);
-    --chart-seq-5: var(--epfl-canard-dark);
-
     // Quasar widgets (the filter sliders) take the DS red, not Quasar's blue.
     --q-primary: var(--primary);
   }

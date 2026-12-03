@@ -16,11 +16,23 @@
 
     <section aria-labelledby="sis-h" class="others-section">
       <h2 id="sis-h" class="others-h2">{{ t('others.sisters') }}</h2>
-      <!-- DS card kit; distinction (red flag and rule) on the first two (HANDOFF §4.5).
+      <!-- DS card kit; distinction (red flag and rule) on the web platforms (HANDOFF §4.5).
            EpflCard is an <article> without a link, so each one sits in an <a>. -->
       <EpflCardDeck>
-        <a v-for="(c, i) in cards" :key="c.url" :href="c.url" class="card-link">
-          <EpflCard :category="c.kind" :title="c.title" :distinction="i < 2">
+        <a v-for="c in cards" :key="c.url" :href="c.url" class="card-link">
+          <EpflCard :category="c.kind" :title="c.title" distinction>
+            {{ c.text }}
+            <strong class="card-host">{{ c.host }}</strong>
+          </EpflCard>
+        </a>
+      </EpflCardDeck>
+    </section>
+
+    <section aria-labelledby="sw-h" class="others-section">
+      <h2 id="sw-h" class="others-h2">{{ t('others.software') }}</h2>
+      <EpflCardDeck>
+        <a v-for="c in software" :key="c.url" :href="c.url" class="card-link">
+          <EpflCard :category="c.kind" :title="c.title">
             {{ c.text }}
             <strong class="card-host">{{ c.host }}</strong>
           </EpflCard>
@@ -56,9 +68,10 @@ type Message = Parameters<typeof rt>[0]
 type Link = { title: string; host: string; url: string }
 const read = <T extends object>(o: object) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, rt(v as Message)])) as T
-const cards = (tm('others.cards') as object[]).map((c) =>
-  read<Link & { kind: string; text: string }>(c)
-)
+const readCards = (key: string) =>
+  (tm(key) as object[]).map((c) => read<Link & { kind: string; text: string }>(c))
+const cards = readCards('others.cards')
+const software = readCards('others.softwareCards')
 const groups = (tm('others.groups') as { title: Message; links: object[] }[]).map((g) => ({
   title: rt(g.title),
   links: g.links.map((l) => read<Link>(l))

@@ -76,7 +76,7 @@ const { t } = useI18n()
 const { filters, filtered, update, chips } = useFilters()
 const exporting = ref(false)
 
-// Default columns (#32), local state, not the URL. Bilinear: Pavia's [VI], the curves' default.
+// Default columns (#32), local state, not the URL. Bilinear: Pavia's [VI], the method most specimens have.
 const visible = ref([
   ...['N', 'Reference', 'Specimen name'],
   ...['Unit type', 'H', 'L', 't'],

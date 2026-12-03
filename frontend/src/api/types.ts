@@ -23,6 +23,8 @@ export interface Field {
   name: string
   units: string
   definition: string
+  /** Decimals the site shows, from the Fields CSV's optional "Decimals" column. */
+  decimals?: number
 }
 
 export interface Reference {

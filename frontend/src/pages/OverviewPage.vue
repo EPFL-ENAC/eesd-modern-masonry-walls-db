@@ -32,12 +32,22 @@
       <div class="band-head">
         <h2 id="contains-h" class="band-title">{{ t('overview.contains') }}</h2>
         <p class="band-hint" role="status">
-          <template v-if="filtered">
+          <template v-if="chips.length">
             {{ t('overview.selectedHint', { n: shown.length, total: rows.length }) }}
-            <a href="#flow-h" class="band-clear">{{ t('overview.seeFlows') }}</a>
+            <span v-for="c in chips" :key="c.key" class="chip">
+              {{ c.label }}
+              <button
+                type="button"
+                :aria-label="t('table.removeFilter', { filter: c.label })"
+                @click="toggle(c.key, c.value)"
+              >
+                <q-icon :name="matClose" />
+              </button>
+            </span>
             <button type="button" class="band-clear" @click="selected = {}">
               {{ t('overview.clear') }}
             </button>
+            <a href="#flow-h" class="band-clear">{{ t('overview.seeFlows') }}</a>
           </template>
           <template v-else>{{ t('overview.selectHint', { n: rows.length }) }}</template>
         </p>
@@ -88,6 +98,7 @@
             autoresize
             role="img"
             :aria-label="t('overview.flowSummary', { n: shown.length })"
+            @click="onFlowClick"
           />
         </div>
       </div>
@@ -99,7 +110,8 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { format } from 'echarts/core'
-import type { EChartsOption } from 'echarts'
+import type { ECElementEvent, EChartsOption } from 'echarts'
+import { matClose } from '@quasar/extras/material-icons'
 import { fields, references, rows } from '../api/dataset.ts'
 import { VChart, darkTooltip } from '../charts/echarts.ts'
 import { FLOW_AXES, flows, nodeLabel, type Link } from '../charts/sankey.ts'
@@ -109,7 +121,7 @@ import { useGlossary } from '../composables/useGlossary.ts'
 import { NA, counts, type Category } from '../lib/derive.ts'
 import { categoryToken, cssColor, cssVar } from '../lib/tokens.ts'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const glossary = useGlossary()
 
 const keyNumbers = [
@@ -125,7 +137,7 @@ const label = (key: Category, v: string) =>
       ? t(`categories.${v}`)
       : v
 
-const DONUT_KEYS = ['unit_type', 'fm_group', 'bin_H0_H', 'bin_H', 'bin_sigma0'] as const
+const DONUT_KEYS = ['unit_type', 'fm_group', 'bin_H0_H', 'bin_H', 'bin_sigma0', 'bin_ALR'] as const
 const donuts = DONUT_KEYS.map((key) => ({
   key,
   items: counts(rows, key).map(([value, count]) => ({
@@ -137,34 +149,54 @@ const donuts = DONUT_KEYS.map((key) => ({
 }))
 const units = counts(rows, 'unit_type')
 
-// Local page state, not the URL: the selection only filters the flows (HANDOFF §4.1).
+// Local page state, not the URL: the selection only highlights flows (HANDOFF §4.1).
 const selected = ref<Partial<Record<Category, string>>>({})
 const toggle = (key: Category, v: string) => {
   selected.value = { ...selected.value, [key]: selected.value[key] === v ? undefined : v }
 }
-const filtered = computed(() => Object.values(selected.value).some(Boolean))
-const shown = computed(() =>
-  rows.filter((r) => Object.entries(selected.value).every(([k, v]) => !v || r[k as Category] === v))
+const isShown = (r: (typeof rows)[number]) =>
+  Object.entries(selected.value).every(([k, v]) => !v || r[k as Category] === v)
+const shown = computed(() => rows.filter(isShown))
+/** One removable chip per selected segment or flow block. */
+const chips = computed(() =>
+  (Object.entries(selected.value) as [Category, string | undefined][])
+    .filter((e): e is [Category, string] => !!e[1])
+    .map(([key, value]) => {
+      const axis = te(`overview.donuts.${key}`) ? `overview.donuts.${key}` : `overview.axes.${key}`
+      return { key, value, label: t('overview.chip', { axis: t(axis), value: label(key, value) }) }
+    })
 )
+// A block of the flows selects its category, like a donut segment (#26).
+function onFlowClick(e: ECElementEvent) {
+  if (e.dataType !== 'node') return
+  const i = e.name.indexOf(':')
+  toggle(e.name.slice(0, i) as Category, e.name.slice(i + 1))
+}
 
 function tooltip(params: unknown) {
   const p = params as { dataType?: string; name: string; value: number; data: Link }
   const enc = format.encodeHTML
+  const share = (n: number) => Math.round((n / rows.length) * 100)
   if (p.dataType !== 'edge') {
-    return `<b>${enc(nodeLabel(p.name))}</b><br>${t('overview.flowNode', { n: p.value })}`
+    return `<b>${enc(nodeLabel(p.name))}</b><br>${t('overview.flowNode', { n: p.value, pct: share(p.value) })}`
   }
   const { source, target, unit, value } = p.data
-  const pct = Math.round((value / shown.value.length) * 100)
+  const pct = share(value)
   const count = t('overview.flowCount', { n: value, pct })
   const body = source.startsWith('unit_type:') ? count : `${enc(unit)} · ${count}`
   return `<b>${enc(nodeLabel(source))} → ${enc(nodeLabel(target))}</b><br>${body}`
 }
 
 const flowOption = computed<EChartsOption>(() => {
-  const { nodes, links } = flows(shown.value)
+  // Every specimen stays in the chart: the selection is drawn strong, the rest faint.
+  const { nodes } = flows(rows)
+  const strong = flows(shown.value).links
+  const faint = chips.value.length ? flows(rows.filter((r) => !isShown(r))).links : []
   const fg = cssColor('--fg')
+  const primary = cssColor('--primary')
   const white = cssColor('--epfl-white')
-  const n = shown.value.length
+  const n = rows.length
+  const picked = (name: string) => chips.value.some((c) => `${c.key}:${c.value}` === name)
   return {
     textStyle: { fontFamily: cssVar('--font-sans') },
     tooltip: { ...darkTooltip(), formatter: tooltip },
@@ -178,14 +210,20 @@ const flowOption = computed<EChartsOption>(() => {
         nodeWidth: 10,
         nodeGap: 8,
         layoutIterations: 0, // keep ORDERS order on every axis
-        draggable: false,
+        draggable: true,
+        // Hovering a block or a band keeps what it connects to and fades the rest (#26).
+        emphasis: { focus: 'adjacency' },
         data: nodes.map((node) => ({
           ...node,
+          ...(picked(node.name) && { itemStyle: { color: primary } }),
           label: node.depth === FLOW_AXES.length - 1 ? { position: 'left' as const } : {}
         })),
-        links: links.map((l) => ({
+        links: [
+          ...strong.map((l) => ({ ...l, opacity: 0.42 })),
+          ...faint.map((l) => ({ ...l, opacity: 0.08 }))
+        ].map(({ opacity, ...l }) => ({
           ...l,
-          lineStyle: { color: cssColor(categoryToken('unit_type', l.unit)) }
+          lineStyle: { color: cssColor(categoryToken('unit_type', l.unit)), opacity }
         })),
         itemStyle: { color: fg, borderWidth: 0 },
         lineStyle: { opacity: 0.42, curveness: 0.5 },
@@ -277,6 +315,11 @@ const flowOption = computed<EChartsOption>(() => {
   margin: 0;
   font-size: var(--fs-sm);
   color: var(--fg-muted);
+
+  .chip {
+    margin-left: var(--space-2);
+    color: var(--fg);
+  }
 }
 
 .band-clear {
@@ -292,7 +335,7 @@ const flowOption = computed<EChartsOption>(() => {
 
 .donuts {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-4);
 }
 

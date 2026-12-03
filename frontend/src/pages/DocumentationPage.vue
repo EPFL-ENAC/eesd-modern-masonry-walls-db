@@ -24,13 +24,9 @@
     </nav>
 
     <div class="docs-main">
-      <section id="about" class="docs-section">
-        <h1 class="docs-title">{{ t('docs.title') }}</h1>
-        <p class="docs-lead">{{ t('docs.about', { n: rows.length }) }}</p>
-        <p class="docs-muted">{{ t('footer.lastUpdate', { date: lastUpdate }) }}</p>
-      </section>
-
       <section id="files" class="docs-section">
+        <h1 class="docs-title">{{ t('docs.title') }}</h1>
+        <p class="docs-muted">{{ t('footer.lastUpdate', { date: lastUpdate }) }}</p>
         <h2 class="docs-h2">{{ t('docs.toc.files') }}</h2>
         <p>{{ t('docs.filesIntro') }}</p>
         <div class="folders">
@@ -116,7 +112,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { FIELDS_CSV, fields, fileUrl, meta, rows } from '../api/dataset.ts'
+import { FIELDS_CSV, fields, fileUrl, meta } from '../api/dataset.ts'
 import type { Field } from '../api/types.ts'
 import FieldLabel from '../components/FieldLabel.vue'
 import { glossaryId } from '../composables/useGlossary.ts'
@@ -126,7 +122,7 @@ const route = useRoute()
 // The row a field link points to. Router navigation doesn't update CSS :target.
 const target = computed(() => route.hash.slice(1))
 
-const TOP = ['about', 'files', 'glossary'] as const
+const TOP = ['files', 'glossary'] as const
 // File-name patterns from readme.txt.
 const FOLDERS = [
   { folder: '01_references', pattern: '…_References.csv · …_Fig_references.csv' },
@@ -217,7 +213,7 @@ const shown = computed(() => {
 })
 
 // Highlight the section at the top of the viewport (2 px red rule in the TOC).
-const active = ref('about')
+const active = ref('files')
 let observer: IntersectionObserver | undefined
 onMounted(() => {
   observer = new IntersectionObserver(
@@ -299,14 +295,6 @@ onBeforeUnmount(() => observer?.disconnect())
 
 .docs-title {
   margin: 0 0 var(--space-3);
-}
-
-.docs-lead {
-  max-width: 47.5rem;
-  margin: 0 0 var(--space-3);
-  font-size: var(--fs-lead);
-  font-weight: var(--w-light);
-  line-height: 1.5;
 }
 
 .docs-muted {
