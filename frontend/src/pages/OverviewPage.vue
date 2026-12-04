@@ -143,7 +143,8 @@ const label = (key: Category, v: string) =>
       ? t(`categories.${v}`)
       : v
 
-const DONUT_KEYS = ['unit_type', 'fm_group', 'bin_H0_H', 'bin_H', 'bin_sigma0', 'bin_ALR'] as const
+// In the order of the flows' axes below, so a donut sits above its axis's neighbours.
+const DONUT_KEYS = ['unit_type', 'fm_group', 'bin_H', 'bin_H0_H', 'bin_sigma0', 'bin_ALR'] as const
 const donuts = DONUT_KEYS.map((key) => ({
   key,
   items: counts(rows, key).map(([value, count]) => ({
