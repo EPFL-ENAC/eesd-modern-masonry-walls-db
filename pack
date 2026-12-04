@@ -1,1 +1,1 @@
-{"clock":2,"ops":[{"kind":"change-labels","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"add":["status:done","milestone:01-overview-tab"],"remove":null}}]}
+{"clock":3,"ops":[{"kind":"set-meta","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"meta":{"git-board:epfl-enac/57:assignee":"","git-board:epfl-enac/57:milestone":"01-overview-tab","git-board:epfl-enac/57:prio":"","git-board:epfl-enac/57:status":"done"},"target":"82308c0f74e77d3564e93a79d6b8dcc1b338fa03:0"}}]}
