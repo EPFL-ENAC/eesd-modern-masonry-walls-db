@@ -1,1 +1,1 @@
-{"clock":3,"ops":[{"kind":"change-labels","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"add":["status:backlog","milestone:00-general-infrastructure"],"remove":null}}]}
+{"clock":4,"ops":[{"kind":"set-meta","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"meta":{"git-board:epfl-enac/57:assignee":"","git-board:epfl-enac/57:milestone":"00-general-infrastructure","git-board:epfl-enac/57:prio":"","git-board:epfl-enac/57:status":"backlog"},"target":"d31bfd836c00a4853a19609b19d8766e60f6df8f:0"}}]}
