@@ -1,1 +1,1 @@
-{"clock":3,"ops":[{"kind":"change-labels","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391209,"data":{"add":["status:done"],"remove":null}}]}
+{"clock":4,"ops":[{"kind":"set-meta","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391209,"data":{"meta":{"git-board:epfl-enac/57:assignee":"sphamba","git-board:epfl-enac/57:milestone":"","git-board:epfl-enac/57:prio":"","git-board:epfl-enac/57:status":"done"},"target":"5386100d461e0be0eccb3c303506cf273c32b071:0"}}]}
