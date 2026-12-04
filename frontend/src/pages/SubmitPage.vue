@@ -118,8 +118,9 @@
           </p>
           <div v-for="g in groups" :key="g.file ?? ''" class="issue-group">
             <h3 class="issue-file">
-              <code v-if="g.file">{{ g.file }}</code
-              ><template v-else>{{ t('submit.general') }}</template>
+              <code v-if="g.file">{{ g.file }}</code><template v-else>{{
+                t('submit.general')
+              }}</template>
             </h3>
             <ul class="issue-list">
               <li v-for="(i, n) in g.issues" :key="n" class="issue" :class="i.severity">
