@@ -8,7 +8,7 @@
           {{ t('overview.lead', { specimens: rows.length, references: references.length }) }}
         </p>
         <div class="intro-ctas">
-          <router-link class="epfl-btn epfl-btn-primary" to="/database">
+          <router-link class="epfl-btn epfl-btn-primary" :to="database">
             {{ t('overview.explore') }}
           </router-link>
           <router-link class="epfl-btn epfl-btn-secondary" to="/documentation">
@@ -34,19 +34,22 @@
         <p class="band-hint" role="status">
           <template v-if="chips.length">
             {{ t('overview.selectedHint', { n: shown.length, total: rows.length }) }}
-            <span v-for="c in chips" :key="c.key" class="chip">
+            <span v-for="c in chips" :key="c.label" class="chip">
               {{ c.label }}
               <button
                 type="button"
                 :aria-label="t('table.removeFilter', { filter: c.label })"
-                @click="toggle(c.key, c.value)"
+                @click="update(c.patch)"
               >
                 <q-icon :name="matClose" />
               </button>
             </span>
-            <button type="button" class="band-clear" @click="selected = {}">
+            <button type="button" class="band-clear" @click="reset()">
               {{ t('overview.clear') }}
             </button>
+            <router-link class="band-clear" :to="database">
+              {{ t('overview.showDatabase') }}
+            </router-link>
             <a href="#flow-h" class="band-clear">{{ t('overview.seeFlows') }}</a>
           </template>
           <template v-else>{{ t('overview.selectHint', { n: rows.length }) }}</template>
@@ -107,7 +110,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { format } from 'echarts/core'
 import type { ECElementEvent, EChartsOption } from 'echarts'
@@ -117,11 +121,13 @@ import { VChart, darkTooltip } from '../charts/echarts.ts'
 import { FLOW_AXES, flows, nodeLabel, type Link } from '../charts/sankey.ts'
 import { EpflKeyNumber } from 'epfl-design-system/kits/vue'
 import DonutFigure from '../components/DonutFigure.vue'
+import { useFilters } from '../composables/useFilters.ts'
 import { useGlossary } from '../composables/useGlossary.ts'
+import { CATEGORY_FILTER } from '../lib/filters.ts'
 import { NA, counts, type Category } from '../lib/derive.ts'
 import { categoryToken, cssColor, cssVar } from '../lib/tokens.ts'
 
-const { t, te } = useI18n()
+const { t } = useI18n()
 const glossary = useGlossary()
 
 const keyNumbers = [
@@ -149,23 +155,20 @@ const donuts = DONUT_KEYS.map((key) => ({
 }))
 const units = counts(rows, 'unit_type')
 
-// Local page state, not the URL: the selection only highlights flows (HANDOFF §4.1).
-const selected = ref<Partial<Record<Category, string>>>({})
-const toggle = (key: Category, v: string) => {
-  selected.value = { ...selected.value, [key]: selected.value[key] === v ? undefined : v }
-}
-const isShown = (r: (typeof rows)[number]) =>
-  Object.entries(selected.value).every(([k, v]) => !v || r[k as Category] === v)
-const shown = computed(() => rows.filter(isShown))
-/** One removable chip per selected segment or flow block. */
-const chips = computed(() =>
-  (Object.entries(selected.value) as [Category, string | undefined][])
-    .filter((e): e is [Category, string] => !!e[1])
-    .map(([key, value]) => {
-      const axis = te(`overview.donuts.${key}`) ? `overview.donuts.${key}` : `overview.axes.${key}`
-      return { key, value, label: t('overview.chip', { axis: t(axis), value: label(key, value) }) }
-    })
+// The selection is the Database's filters, in the URL query: "Show in the database"
+// opens the table on the same specimens (EESD, 19.11.2026).
+const route = useRoute()
+const { filters, filtered: shown, update, chips, reset } = useFilters()
+const database = computed(() => ({ path: '/database', query: route.query }))
+/** The selected value of each chart category. A click picks one value per category. */
+const selected = computed(
+  () =>
+    Object.fromEntries(
+      Object.entries(CATEGORY_FILTER).map(([c, k]) => [c, filters.value[k][0]])
+    ) as Partial<Record<Category, string>>
 )
+const toggle = (key: Category, v: string) =>
+  update({ [CATEGORY_FILTER[key]]: selected.value[key] === v ? [] : [v] })
 // A block of the flows selects its category, like a donut segment (#26).
 function onFlowClick(e: ECElementEvent) {
   if (e.dataType !== 'node') return
@@ -191,12 +194,18 @@ const flowOption = computed<EChartsOption>(() => {
   // Every specimen stays in the chart: the selection is drawn strong, the rest faint.
   const { nodes } = flows(rows)
   const strong = flows(shown.value).links
-  const faint = chips.value.length ? flows(rows.filter((r) => !isShown(r))).links : []
+  const rest = new Set(shown.value)
+  const faint = chips.value.length ? flows(rows.filter((r) => !rest.has(r))).links : []
   const fg = cssColor('--fg')
   const primary = cssColor('--primary')
   const white = cssColor('--epfl-white')
   const n = rows.length
-  const picked = (name: string) => chips.value.some((c) => `${c.key}:${c.value}` === name)
+  const picked = (name: string) =>
+    Object.entries(selected.value).some(([k, v]) => v && `${k}:${v}` === name)
+  // As on masonrydb.epfl.ch: one quiet colour for every band, and the selection in
+  // the colour of its unit type.
+  const quiet = cssColor('--border-strong')
+  const some = chips.value.length > 0
   return {
     textStyle: { fontFamily: cssVar('--font-sans') },
     tooltip: { ...darkTooltip(), formatter: tooltip },
@@ -219,12 +228,14 @@ const flowOption = computed<EChartsOption>(() => {
           label: node.depth === FLOW_AXES.length - 1 ? { position: 'left' as const } : {}
         })),
         links: [
-          ...strong.map((l) => ({ ...l, opacity: 0.42 })),
-          ...faint.map((l) => ({ ...l, opacity: 0.08 }))
-        ].map(({ opacity, ...l }) => ({
-          ...l,
-          lineStyle: { color: cssColor(categoryToken('unit_type', l.unit)), opacity }
-        })),
+          ...strong.map((l) => ({
+            ...l,
+            lineStyle: some
+              ? { color: cssColor(categoryToken('unit_type', l.unit)), opacity: 0.6 }
+              : { color: quiet, opacity: 0.3 }
+          })),
+          ...faint.map((l) => ({ ...l, lineStyle: { color: quiet, opacity: 0.12 } }))
+        ],
         itemStyle: { color: fg, borderWidth: 0 },
         lineStyle: { opacity: 0.42, curveness: 0.5 },
         label: {

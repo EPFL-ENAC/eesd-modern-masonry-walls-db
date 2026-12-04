@@ -2,7 +2,7 @@
  * Database filters, as they live in the URL query (shared by /database and
  * /database/visuals). OR within a group, AND across groups.
  */
-import { NA, ORDERS, flagged, type Row } from './derive.ts'
+import { NA, ORDERS, flagged, type Category, type Row } from './derive.ts'
 
 /** Checkbox groups: query key → the values a row offers to it. */
 export const LISTS = {
@@ -11,9 +11,30 @@ export const LISTS = {
   head: (r: Row) => [r.values['Head Joints'] ?? NA],
   h0h: (r: Row) => [r.bin_H0_H],
   fm_group: (r: Row) => [r.fm_group],
-  has: availability
+  has: availability,
+  // The Overview's bins. They have no group in the sidebar: a click on the Overview
+  // sets them, and the Database shows them as chips.
+  bin_H: (r: Row) => [r.bin_H],
+  bin_sigma0: (r: Row) => [r.bin_sigma0],
+  bin_ALR: (r: Row) => [r.bin_ALR],
+  bin_H_L: (r: Row) => [r.bin_H_L],
+  bin_fm: (r: Row) => [r.bin_fm],
+  bin_drift_u: (r: Row) => [r.bin_drift_u]
 }
 export type ListKey = keyof typeof LISTS
+
+/** The filter behind each chart category of the Overview. */
+export const CATEGORY_FILTER = {
+  unit_type: 'unit_type',
+  fm_group: 'fm_group',
+  bin_H0_H: 'h0h',
+  bin_H: 'bin_H',
+  bin_sigma0: 'bin_sigma0',
+  bin_ALR: 'bin_ALR',
+  bin_H_L: 'bin_H_L',
+  bin_fm: 'bin_fm',
+  bin_drift_u: 'bin_drift_u'
+} as const satisfies Record<Category, ListKey>
 
 /** Min/max inputs: query prefix → the number filtered on. */
 export const RANGES = { h: (r: Row) => r.H, s0: (r: Row) => r.sigma0, alr: (r: Row) => r.ALR }
@@ -46,21 +67,12 @@ export function parseFilters(query: Query): Filters {
     const n = Number(str(query[k]) || NaN)
     return Number.isNaN(n) ? null : n
   }
+  const ends = Object.keys(RANGES).flatMap((k) => [`${k}_min`, `${k}_max`])
   return {
     q: str(query.q),
-    unit_type: list('unit_type'),
-    bed: list('bed'),
-    head: list('head'),
-    h0h: list('h0h'),
-    fm_group: list('fm_group'),
-    has: list('has'),
-    h_min: bound('h_min'),
-    h_max: bound('h_max'),
-    s0_min: bound('s0_min'),
-    s0_max: bound('s0_max'),
-    alr_min: bound('alr_min'),
-    alr_max: bound('alr_max')
-  }
+    ...Object.fromEntries(Object.keys(LISTS).map((k) => [k, list(k)])),
+    ...Object.fromEntries(ends.map((k) => [k, bound(k)]))
+  } as Filters
 }
 
 /** The query keys for f; empty filters are left out (undefined removes the key). */

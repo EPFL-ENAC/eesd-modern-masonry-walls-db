@@ -25,10 +25,10 @@
     "keyReferences": "experimental campaigns",
     "keyFields": "documented fields per specimen",
     "contains": "What the database contains",
-    "selectHint": "Select a segment, or a block of the flows, to highlight its specimens in the flows below.",
+    "selectHint": "Select a segment, or a block of the flows, to filter the {n} specimens.",
     "selectedHint": "{n} of {total} specimens selected.",
     "clear": "Reset filters",
-    "chip": "{axis}: {value}",
+    "showDatabase": "Show in the database",
     "seeFlows": "See the flows ↓",
     "notReported": "Not reported",
     "donuts": {
@@ -105,7 +105,13 @@
       "s0": "Axial stress σ₀ [MPa]",
       "alr": "Axial load ratio ALR",
       "fm_group": "Failure mode",
-      "has": "Data"
+      "has": "Data",
+      "bin_H": "Height H [m]",
+      "bin_sigma0": "Axial stress σ₀ [MPa]",
+      "bin_ALR": "Axial load ratio ALR",
+      "bin_H_L": "Aspect ratio H/L",
+      "bin_fm": "Masonry strength fₘ [MPa]",
+      "bin_drift_u": "Ultimate drift δᵤ [%]"
     },
     "has": {
       "fd": "F-d curve",
