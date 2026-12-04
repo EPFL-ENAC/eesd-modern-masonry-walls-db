@@ -1,1 +1,1 @@
-{"clock":7,"ops":[{"kind":"scanned","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796400538,"data":{"name":"frontend","digest":"sha256:2b0b5835048b123d7d673ffec0ccf9b30c84d6a1a741c56b8ae58de443092fb8","tool":"trivy","counts":{"CRITICAL":0,"HIGH":0,"LOW":0,"MEDIUM":1}}}]}
+{"clock":8,"ops":[{"kind":"named","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796400538,"data":{"tag":"v0.3.3","source":"cut"}}]}
