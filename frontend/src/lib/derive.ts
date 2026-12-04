@@ -17,8 +17,8 @@ export function roundTo(x: number, d: number): number {
 }
 
 /**
- * A value as the site shows it: a number rounded to the field's decimals, else to
- * 3 decimals at most (#33). Downloads and exports keep the raw value.
+ * A value as the site shows it: a number with exactly the field's decimals (1 → 1.000),
+ * else rounded to 3 decimals at most (#33). Downloads and exports keep the raw value.
  */
 export function display(v: string | null | undefined, decimals?: number): string {
   const n = num(v)

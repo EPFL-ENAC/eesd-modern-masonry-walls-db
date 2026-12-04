@@ -23,7 +23,10 @@ export interface Field {
   name: string
   units: string
   definition: string
-  /** Decimals the site shows, from the Fields CSV's optional "Decimals" column. */
+  /**
+   * Decimals the site shows on every value: the Fields CSV's optional "Decimals" column,
+   * else 3 for a column with decimal numbers (#33). Unset: a column of whole numbers or text.
+   */
   decimals?: number
 }
 

@@ -74,7 +74,7 @@ function readFields(dir: string, header: string[], categories: string[]): Field[
     'Units',
     'Definition'
   ])
-  // Optional "Decimals" column: how many decimals the site shows for the field (empty: 3 at most).
+  // Optional "Decimals" column: how many decimals the site shows for the field (empty: see main).
   const [head, ...raw] = read(dir, 'ModernMasonryDatabase_EIA_Fields.csv')
   const at = head!.findIndex((h) => h.trim() === 'Decimals')
   const decimals = raw.map((r) => {
@@ -242,6 +242,12 @@ export function convert(dir: string): Dataset {
 
   // A row with nothing but its N (and N_id) is a placeholder (N 237 in the 22/10/2026 delivery).
   const rows = db.slice(4).filter((r) => r.slice(2).some((c) => c !== ''))
+  // Without a "Decimals" cell, a column with at least one decimal number shows 3 decimals
+  // on every value (1 → 1.000, 2.5 → 2.500). A column of whole numbers (N, Year) stays as it is.
+  fields.forEach((f, i) => {
+    const decimal = (c = '') => c.trim() !== '' && !Number.isInteger(Number(c)) && !isNaN(Number(c))
+    if (f.decimals === undefined && rows.some((r) => decimal(r[i]))) f.decimals = 3
+  })
   const specimens: Specimen[] = rows.map((r) => {
     const values = Object.fromEntries(fields.map((f, i) => [f.key, nullable(r[i])]))
     // N_id, not N: it names the files and never changes once delivered (#40).

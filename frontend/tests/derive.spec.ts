@@ -175,6 +175,12 @@ describe('display()', () => {
     expect(display('0.1749', 2)).toBe('0.17')
     expect(display('107.46', 0)).toBe('107')
     expect(display('2', 2)).toBe('2.00')
+    expect(['1.25', '1', '2.5', '9.5'].map((v) => display(v, 3))).toEqual([
+      '1.250',
+      '1.000',
+      '2.500',
+      '9.500'
+    ])
     expect(display('25-55%', 2)).toBe('25-55%')
     expect(display('0.0000001', 3)).toBe('0.000')
   })

@@ -134,9 +134,9 @@
           <dd>
             {{
               t('specimen.dimsValue', {
-                h: display(row.values.H),
-                l: display(row.values.L),
-                t: display(row.values.t)
+                h: cell('H'),
+                l: cell('L'),
+                t: cell('t')
               })
             }}
           </dd>
@@ -151,7 +151,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { format } from 'echarts/core'
 import type { EChartsOption, SeriesOption } from 'echarts'
-import { loadCurve, type Curve } from '../../api/dataset.ts'
+import { fields, loadCurve, type Curve } from '../../api/dataset.ts'
 import { VChart, darkTooltip } from '../../charts/echarts.ts'
 import {
   METHODS,
@@ -169,6 +169,9 @@ import FieldLabel from '../FieldLabel.vue'
 import { glossaryRoute, useGlossary } from '../../composables/useGlossary.ts'
 
 const props = defineProps<{ row: Row }>()
+/** A value of the row with the decimals of its field. */
+const cell = (key: string) =>
+  display(props.row.values[key], fields.find((f) => f.key === key)?.decimals)
 const { t, te } = useI18n()
 const glossary = useGlossary()
 
