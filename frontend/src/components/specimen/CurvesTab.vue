@@ -351,7 +351,9 @@ function pointRows(p: Point): { method: Method | null; points: Points }[] {
   const rows = active.value.map((m) => ({ method: m, points: limitPoints(props.row, m)[p] }))
   return rows.length ? rows : [{ method: null, points: [] }]
 }
-const hasData = computed(() => layers.value.length > 0 || available.value.length > 0)
+const hasData = computed(
+  () => layers.value.length > 0 || POINTS.some((p) => pointRows(p).some((r) => r.points.length > 0))
+)
 
 const fixed = (v: number, digits: number) =>
   Number.isNaN(v) ? t('specimen.missing') : v.toFixed(digits)
