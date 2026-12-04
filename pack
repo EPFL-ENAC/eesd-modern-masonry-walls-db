@@ -1,1 +1,1 @@
-{"clock":2,"ops":[{"kind":"set-status","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1793882883,"origin":{"forge":"github.com/EPFL-ENAC/eesd-modern-masonry-walls-db","event":"issue:5999844096"},"data":{"status":"closed"}}]}
+{"clock":3,"ops":[{"kind":"change-labels","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"add":["status:done","milestone:00-general-infrastructure"],"remove":null}}]}
