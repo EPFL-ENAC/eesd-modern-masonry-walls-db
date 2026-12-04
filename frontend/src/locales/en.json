@@ -332,6 +332,8 @@
     "title": "About the Modern Masonry Database",
     "text": "The database collects {n} shear and compression tests on modern masonry walls reported in the literature. Data are primarily taken from Morandi et al. (2018) and Morandi & Albanesi (2026), and further complemented.",
     "sources": "Primary sources",
+    "thanks": "Acknowledgements and collaborations",
+    "thanksText": "TO COMPLETE: ask Ernesto.",
     "docs": "Read the documentation"
   },
   "docs": {

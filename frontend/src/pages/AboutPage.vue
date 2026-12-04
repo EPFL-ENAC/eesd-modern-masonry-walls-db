@@ -11,7 +11,9 @@
       {{ t('footer.lastUpdate', { date: lastUpdate }) }} · {{ t('footer.maintained') }}
       {{ t('footer.lab') }}
     </p>
-    <!-- ponytail: no acknowledgements section, EESD gave no text yet; add it here. -->
+    <!-- handoff-Q12: placeholder, EESD (Ernesto) gives the text. -->
+    <h2 class="section-label">{{ t('about.thanks') }}</h2>
+    <p class="about-muted">{{ t('about.thanksText') }}</p>
     <div>
       <router-link class="epfl-btn epfl-btn-secondary" to="/documentation">
         {{ t('about.docs') }}
