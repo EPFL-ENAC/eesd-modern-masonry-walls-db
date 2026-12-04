@@ -1,0 +1,21 @@
+[github-project]
+fields = ["status", "prio", "mod", "est", "sprint", "moscow", "milestone"]
+number = 57
+owner = "EPFL-ENAC"
+write = true
+
+[[release.deploy]]
+path = "epfl-eesd/modernmasonrydatabase/overlays/{env}"
+registry = "ghcr.io/epfl-enac/epfl-eesd/modernmasonrydatabase"
+repo = "git@github.com:EPFL-ENAC/enack8s-app-config.git"
+
+[release]
+environments = ["dev", "prod"]
+
+[[release.images]]
+context = "./backend"
+name = "backend"
+
+[[release.images]]
+context = "./frontend"
+name = "frontend"
