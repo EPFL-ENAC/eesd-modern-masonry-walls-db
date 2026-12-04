@@ -46,7 +46,10 @@
         autoresize
         role="img"
         :aria-label="
-          t('specimen.chartLabel', { name: row.specimen, method: t(`specimen.methods.${method}`) })
+          t('specimen.chartLabel', {
+            name: row.specimen,
+            method: active.map((m) => t(`specimen.methods.${m}`)).join(', ')
+          })
         "
       />
       <p v-else class="curves-muted">{{ t('specimen.noCurve') }}</p>
@@ -65,7 +68,7 @@
             v-for="m in METHODS"
             :key="m"
             type="button"
-            :aria-pressed="method === m"
+            :aria-pressed="active.includes(m)"
             :disabled="!available.includes(m)"
             @click="pickMethod(m)"
           >
@@ -79,16 +82,38 @@
           {{ t('specimen.points.title') }}
           <span class="keep-case">{{ t(`specimen.points.axes.${mode}`) }}</span>
         </legend>
-        <label v-for="p in POINTS" :key="p" class="point">
-          <input v-model="shown" type="checkbox" :value="p" :disabled="!points[p].length" />
-          <span class="marker" :class="`marker-${p}`" aria-hidden="true" />
-          <span>
-            <span class="point-name">{{ t(`specimen.points.${p}`) }}</span>
-            <span class="point-value">{{
-              points[p].length ? pointText(p) : t('filters.notReported')
-            }}</span>
-          </span>
-        </label>
+        <template v-for="p in POINTS" :key="p">
+          <label v-for="(r, i) in pointRows(p)" :key="r.method ?? p" class="point">
+            <input
+              v-if="i === 0"
+              v-model="shown"
+              type="checkbox"
+              :value="p"
+              :disabled="!r.points.length"
+            />
+            <span v-else />
+            <!-- Shape: the kind of point. Colour: the method, as its bilinear curve. -->
+            <span
+              class="marker"
+              :class="`marker-${p}`"
+              :style="r.method && { background: `var(${POINT_TOKENS[r.method]})` }"
+              aria-hidden="true"
+            />
+            <span>
+              <span class="point-name">{{
+                r.method
+                  ? t('specimen.legendItem', {
+                      method: t(`specimen.methods.${r.method}`),
+                      layer: t(`specimen.points.${p}`)
+                    })
+                  : t(`specimen.points.${p}`)
+              }}</span>
+              <span class="point-value">{{
+                r.points.length ? pointText(r.points) : t('filters.notReported')
+              }}</span>
+            </span>
+          </label>
+        </template>
       </fieldset>
       <dl class="kv">
         <div class="kv-row">
@@ -99,20 +124,21 @@
           </dt>
           <dd>{{ failureMode }}</dd>
         </div>
-        <div class="kv-row">
+        <div v-for="m in active" :key="m" class="kv-row">
           <dt>
             <FieldLabel
               :field="{
                 name: 'Vbil',
                 units: '',
-                key: `Vbil+${METHOD_SUFFIX[method]}`,
-                definition: glossary(`Vbil${METHOD_SUFFIX[method]}`)
+                key: `Vbil+${METHOD_SUFFIX[m]}`,
+                definition: glossary(`Vbil${METHOD_SUFFIX[m]}`)
               }"
               link
             />
             {{ t('units.plusMinus') }}
+            <template v-if="active.length > 1">({{ t(`specimen.methods.${m}`) }})</template>
           </dt>
-          <dd>{{ t('units.kN', { v: pair('Vbil', 1, METHOD_SUFFIX[method]) }) }}</dd>
+          <dd>{{ t('units.kN', { v: pair('Vbil', 1, METHOD_SUFFIX[m]) }) }}</dd>
         </div>
         <div class="kv-row">
           <dt>
@@ -188,6 +214,11 @@ const TOKENS: Record<Method, Record<Kind, string>> = {
   Pavia: { envelope: '--fg', bilinear: '--primary' },
   EPFL: { envelope: '--epfl-blue', bilinear: '--epfl-leman' }
 }
+/** Yield and ultimate are the corners of a method's bilinear curve: they take its colour. */
+const POINT_TOKENS: Record<Method, string> = {
+  Pavia: TOKENS.Pavia.bilinear,
+  EPFL: TOKENS.EPFL.bilinear
+}
 const CYCLE_TOKENS = ['--epfl-orange', '--epfl-green-text', '--epfl-canard-dark']
 
 /** One switchable curve set: the F-d curve, or a method's envelope or bilinear, global or per cycle. */
@@ -256,23 +287,27 @@ const available = computed(() =>
 )
 
 const mode = ref<Mode>('Vd')
-const method = ref<Method>(available.value[0] ?? 'Pavia')
+/** Methods whose yield and ultimate points show ("Points from"): one, both or none. */
+const active = ref<Method[]>(available.value.slice(0, 1))
 /** Toggled layers by id; by default the F-d curve and the first method's global curves (EPFL, else Pavia). */
 const on = reactive<Record<string, boolean>>({})
 const isOn = (l: Layer) =>
   on[l.id] ?? (l.kind === 'fd' || (l.method === available.value[0] && l.cycle == null))
 const drawn = computed(() => layers.value.filter(isOn))
 // "Points from" and the layers go together, so points sit on the curves of their method.
-/** Points from m: draw m's envelope and bilinear, hide the other method's curves. */
+/** Points from m, on or off: with them go m's envelope and bilinear. The other method stays as it is. */
 function pickMethod(m: Method) {
-  method.value = m
-  for (const l of layers.value) if (l.method) on[l.id] = l.method === m && l.cycle == null
+  const show = !active.value.includes(m)
+  active.value = METHODS.filter((x) => (x === m ? show : active.value.includes(x)))
+  for (const l of layers.value) if (l.method === m) on[l.id] = show && l.cycle == null
 }
-/** A layer switched on moves the points to its method, unless the points' method still has a curve drawn. */
+/** A layer switched on shows the points of its method. Its last layer switched off hides them. */
 function toggleLayer(l: Layer) {
   on[l.id] = !isOn(l)
-  if (on[l.id] && l.method && !drawn.value.some((d) => d.method === method.value))
-    method.value = l.method
+  const m = l.method
+  if (!m) return
+  const show = on[l.id] || drawn.value.some((d) => d.method === m)
+  active.value = METHODS.filter((x) => (x === m ? show : active.value.includes(x)))
 }
 
 const label = (l: Layer) =>
@@ -295,7 +330,8 @@ watch(
   async (r) => {
     error.value = ''
     curves.value = new Map()
-    if (!available.value.includes(method.value)) method.value = available.value[0] ?? 'Pavia'
+    active.value = active.value.filter((m) => available.value.includes(m))
+    if (!active.value.length) active.value = available.value.slice(0, 1)
     try {
       const paths = r.files.filter((f) => /^0[2-6]_/.test(f))
       const loaded = await Promise.all(paths.map(loadCurve))
@@ -307,10 +343,15 @@ watch(
   { immediate: true }
 )
 
-const points = computed(() => limitPoints(props.row, method.value))
-const hasData = computed(
-  () => layers.value.length > 0 || POINTS.some((p) => points.value[p].length)
-)
+type Points = [number, number | null][]
+/** Rows of the points list and of the chart: cracking and max once, yield and ultimate per shown method. */
+function pointRows(p: Point): { method: Method | null; points: Points }[] {
+  if (p === 'cracking' || p === 'max')
+    return [{ method: null, points: limitPoints(props.row, METHODS[0])[p] }]
+  const rows = active.value.map((m) => ({ method: m, points: limitPoints(props.row, m)[p] }))
+  return rows.length ? rows : [{ method: null, points: [] }]
+}
+const hasData = computed(() => layers.value.length > 0 || available.value.length > 0)
 
 const fixed = (v: number, digits: number) =>
   Number.isNaN(v) ? t('specimen.missing') : v.toFixed(digits)
@@ -325,11 +366,11 @@ const failureMode = computed(() => {
 })
 
 /** "+0.17 %, 107.5 kN · −0.14 %, 99.4 kN", in the units of the mode. */
-function pointText(p: Point) {
+function pointText(points: Points) {
   const map = toAxes(mode.value, props.row)
   const [xu, yu, digits] = mode.value === 'Vd' ? ['mm', 'kN', 1] : ['percent', 'MPa', 2]
   const signed = (v: number) => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(digits)}`
-  return points.value[p]
+  return points
     .map(([d, V]) => {
       const [x, y] = map(d, V ?? 0)
       const xs = t(`units.${xu}`, { v: signed(x) })
@@ -373,25 +414,26 @@ const option = computed<EChartsOption>(() => {
   for (const p of ['yield', 'max', 'ultimate'] as const) {
     if (!shown.value.includes(p)) continue
     const m = MARKERS[p]
-    series.push({
-      type: 'scatter',
-      name:
-        p === 'max'
-          ? t('specimen.points.max')
-          : t('specimen.legendItem', {
-              method: t(`specimen.methods.${method.value}`),
+    for (const r of pointRows(p)) {
+      series.push({
+        type: 'scatter',
+        name: r.method
+          ? t('specimen.legendItem', {
+              method: t(`specimen.methods.${r.method}`),
               layer: t(`specimen.points.${p}`)
-            }),
-      symbol: m.symbol,
-      symbolSize: m.size,
-      z: 3,
-      itemStyle: {
-        color: cssColor(m.token),
-        borderColor: cssColor('--epfl-white'),
-        borderWidth: 1.5
-      },
-      data: points.value[p].map(([d, V]) => map(d, V!))
-    })
+            })
+          : t(`specimen.points.${p}`),
+        symbol: m.symbol,
+        symbolSize: m.size,
+        z: 3,
+        itemStyle: {
+          color: cssColor(r.method ? POINT_TOKENS[r.method] : m.token),
+          borderColor: cssColor('--epfl-white'),
+          borderWidth: 1.5
+        },
+        data: r.points.map(([d, V]) => map(d, V!))
+      })
+    }
   }
   if (shown.value.includes('cracking')) {
     series.push({
@@ -402,7 +444,7 @@ const option = computed<EChartsOption>(() => {
         silent: true,
         label: { show: false },
         lineStyle: { color: cssColor('--epfl-canard'), type: [3, 3], width: 1.5 },
-        data: points.value.cracking.map(([d]) => ({ xAxis: map(d, 0)[0] }))
+        data: pointRows('cracking')[0]!.points.map(([d]) => ({ xAxis: map(d, 0)[0] }))
       }
     })
   }
