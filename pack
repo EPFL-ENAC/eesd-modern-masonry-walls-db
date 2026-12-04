@@ -1,1 +1,1 @@
-{"clock":4,"ops":[{"kind":"change-labels","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"add":["status:done","milestone:03-contribution-pipeline"],"remove":null}}]}
+{"clock":5,"ops":[{"kind":"set-meta","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1796391210,"data":{"meta":{"git-board:epfl-enac/57:assignee":"","git-board:epfl-enac/57:milestone":"03-contribution-pipeline","git-board:epfl-enac/57:prio":"","git-board:epfl-enac/57:status":"done"},"target":"cea5b6fbe17d2a1c4335bc763cb64ade02ef1afd:0"}}]}
