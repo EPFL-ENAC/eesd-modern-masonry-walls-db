@@ -1,1 +1,1 @@
-{"clock":2,"ops":[{"kind":"set-status","author":"ed536b2082240b633444a31c6bec62619052b84d","time":1793024783,"origin":{"forge":"github.com/EPFL-ENAC/eesd-modern-masonry-walls-db","event":"issue:5660885041"},"data":{"status":"open"}}]}
+{"clock":3,"ops":[{"kind":"set-status","author":"ed536b2082240b633444a31c6bec62619052b84d","time":1793873846,"origin":{"forge":"github.com/EPFL-ENAC/eesd-modern-masonry-walls-db","event":"issue:5660885041"},"data":{"status":"closed"}}]}
