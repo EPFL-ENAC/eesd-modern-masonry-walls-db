@@ -1,1 +1,1 @@
-{"clock":42,"ops":[{"kind":"run","author":"d4dd02f9bf55c08ed70759b8926479f5b68e66a2","time":1793025141,"data":{"started":1793025137}}]}
+{"clock":43,"ops":[{"kind":"seen","author":"ed536b2082240b633444a31c6bec62619052b84d","time":1796391201,"data":{"issue":"68b87c2b8deb9a19149e8a7053a88480d4b29842","field":"status","value":"closed"}}]}
