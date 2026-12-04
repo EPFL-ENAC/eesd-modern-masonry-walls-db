@@ -20,7 +20,7 @@ updates:
       interval: "daily"
     target-branch: "dev"
     cooldown:
-      default-days: 7
+      default-days: 2
       semver-major-days: 30
       semver-minor-days: 7
       semver-patch-days: 3
@@ -40,7 +40,7 @@ updates:
       interval: "daily"
     target-branch: "dev"
     cooldown:
-      default-days: 7
+      default-days: 2
       semver-major-days: 30
       semver-minor-days: 7
       semver-patch-days: 3
@@ -78,7 +78,7 @@ updates:
       interval: "weekly"
     target-branch: "dev"
     cooldown:
-      default-days: 7
+      default-days: 2
     assignees:
       - "guilbep"
     labels:
