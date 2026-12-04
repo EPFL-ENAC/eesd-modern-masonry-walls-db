@@ -18,6 +18,9 @@ conventions (`it4r-agent-kit`); this file only adds what is specific here.
   `npm run convert` rejects a BOM-less CSV.
 - The Pavia [VI] and EPFL [VII] bilinear columns share their names (`Vbil+`, `δu+`…):
   read values by `Field.key` (EPFL keys end in ` [VII]`, see `METHOD_SUFFIX`), never by name.
+- The site shows each value with the decimals of its field: the "Decimals" column of
+  the Fields CSV (from EESD's readme), else 3 for a column with decimal numbers.
+  Rounding is half away from zero (`display()` in `src/lib/derive.ts`). Exports keep raw values.
 - Photos show as WebP web versions (`npm run optimize-images`, `src/lib/photos.ts`);
   downloads and exports keep the originals.
 - `src/api/dataset.ts` is the only module that reads the dataset.
