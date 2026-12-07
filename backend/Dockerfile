@@ -2,7 +2,7 @@
 # (docker) updates tag and digest together.
 FROM ghcr.io/astral-sh/uv:0.13.11@sha256:1ea230654c80de5037be1cee4885211349a1cbae3606d4d69c9bd975783759e1 AS uv
 
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS build-stage
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS build-stage
 WORKDIR /app
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
@@ -22,7 +22,7 @@ RUN uv pip install --no-deps . \
 
 # Alpine, not Debian slim: Debian leaves HIGH CVEs without a fix (openssl,
 # util-linux, sqlite), which fail the Trivy gate of the deploy workflow.
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS production-stage
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS production-stage
 # The alpine base lags Alpine's package repo: take every fixed package.
 RUN apk upgrade --no-cache
 EXPOSE 8000
