@@ -13,7 +13,7 @@ dependencies = [
   "enacit4r-contrib[github]",
   "httpx>=0.29.0,<1",
   "mmw-data",
-  "pillow>=11,<13",
+  "pillow>=13,<14",
 ]
 
 [dependency-groups]
