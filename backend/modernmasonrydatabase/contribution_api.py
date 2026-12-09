@@ -81,8 +81,8 @@ def request_limits(
     The library limits /contributions only (10 per hour).
     """
     max_requests, window = rate_limit
-    # ponytail: kept in this process, so each replica counts on its own. Use a
-    # shared store (Redis) if several replicas must share one limit.
+    # Kept in this process, so each replica counts on its own. If several
+    # replicas must share one limit, use a shared store (Redis).
     seen: dict[str, deque[float]] = defaultdict(deque)
 
     def check(request: Request) -> None:
