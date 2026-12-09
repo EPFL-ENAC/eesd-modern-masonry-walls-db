@@ -5,6 +5,7 @@ import io
 import json
 from collections import deque
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import httpx
 import httpx2
@@ -209,7 +210,8 @@ class FakeSso:
         self.grants = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        self.grants.append((request.content, request.headers["authorization"]))
+        form = dict(parse_qsl(request.content.decode()))
+        self.grants.append((form, request.headers.get("authorization")))
         return httpx2.Response(200, json={"access_token": f"jwt{len(self.grants)}"})
 
 
@@ -289,8 +291,13 @@ async def test_photos_go_to_lfs_and_the_pr_holds_pointers(tmp_path):
     assert {pointer(o) for o in server.objects.values()} == set(photos.values())
     jpeg = bundle[f"07_fig_setup/fig_setup_{NAME}.JPG"]
     assert photos[f"{sub}/07_fig_setup/fig_setup_{NAME}.jpg"] == pointer(jpeg)
-    basic = base64.b64encode(b"lfs:EPFL-ENAC:write:x").decode()
-    assert sso.grants == [(b"grant_type=client_credentials", f"Basic {basic}")]
+    # The client ID keeps its colons: it goes in the form body, not in Basic auth.
+    form = {
+        "grant_type": "client_credentials",
+        "client_id": "lfs:EPFL-ENAC:write",
+        "client_secret": "x",
+    }
+    assert sso.grants == [(form, None)]
     assert server.auth == {"Basic " + base64.b64encode(b"git:jwt1").decode()}
     # The data repository's check of the pull request passes on the pointers.
     for path, data in files.items():
