@@ -26,7 +26,7 @@ jobs:
       # GitHub signs a token for this run, and ENAC-IT's LFS server accepts it
       # in place of a secret: it reads this repository and the data repository.
       id-token: write
-    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@23f43b701b9ace150ff3fc052822088842521c58 # feat/lfs-oidc
+    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@6c7d3cfd091865e1d6dde0d650331397d74d137d # feat/lfs-oidc
     secrets:
       token: ${{ secrets.CD_TOKEN }}
     with:
