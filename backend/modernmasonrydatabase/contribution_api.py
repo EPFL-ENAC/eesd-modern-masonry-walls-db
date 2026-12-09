@@ -3,9 +3,13 @@ The contribution API: POST /validate and POST /contributions (enacit4r-contrib).
 
 A contribution becomes a pull request that adds `submissions/<id>/` on the
 contributions base branch of the data repository. The validator (`mmw_data`)
-compares it with the dataset on that branch.
+compares it with the dataset on that branch. When the LFS client credentials
+are set, the upload takes photos: each photo and its WebP web versions go to
+the Git LFS server, and the pull request holds their pointer files.
 """
 
+import asyncio
+import io
 import logging
 import time
 from collections import defaultdict, deque
@@ -14,12 +18,22 @@ from collections.abc import Awaitable, Callable
 import httpx
 from enacit4r_contrib.api import contribution_router, default_client_key
 from enacit4r_contrib.github import GitHubRepo
-from enacit4r_contrib.pipeline import Pipeline
+from enacit4r_contrib.lfs import LfsStore, client_credentials, patterns, tracked
+from enacit4r_contrib.pipeline import Bundle, Pipeline
 from enacit4r_contrib.repo import Repo
 from enacit4r_contrib.sinks import GitHubPRSink
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from mmw_data.validate import ALLOW, SKIP, make_validator
+from mmw_data.validate import (
+    ALLOW,
+    ALLOW_PHOTOS,
+    PHOTO_FOLDERS,
+    PHOTO_TYPES,
+    SKIP,
+    WEB_WIDTHS,
+    make_validator,
+)
+from PIL import Image, ImageOps
 from starlette.datastructures import Headers
 
 log = logging.getLogger(__name__)
@@ -162,25 +176,107 @@ def github_repo(settings) -> Repo | None:
     )
 
 
+def lfs_store(settings, client=None, token_client=None) -> LfsStore | None:
+    """The LFS store of the data repository, or None when no LFS client
+    credentials are set. Its patterns come from .gitattributes at submit time.
+    `client` and `token_client` (httpx2) are for the tests."""
+    if not (settings.lfs_client_id and settings.lfs_client_secret):
+        return None
+    credentials = client_credentials(
+        settings.lfs_token_url,
+        settings.lfs_client_id,
+        settings.lfs_client_secret,
+        client=token_client,
+    )
+    return LfsStore(settings.lfs_url, credentials, [], client=client)
+
+
+WEBP_QUALITY = 85  # as frontend/scripts/optimize-images.ts
+
+
+def web_version(data: bytes, width: int) -> bytes:
+    """The photo as WebP, `width` px wide at most and upright, like
+    frontend/scripts/optimize-images.ts makes it."""
+    with Image.open(io.BytesIO(data)) as image:
+        im = ImageOps.exif_transpose(image)
+        if im.width > width:
+            height = max(1, round(im.height * width / im.width))
+            im = im.resize((width, height), Image.Resampling.LANCZOS)
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        out = io.BytesIO()
+        im.save(out, "WEBP", quality=WEBP_QUALITY)
+        return out.getvalue()
+
+
+def with_web_versions(bundle: Bundle) -> Bundle:
+    """The bundle with each photo extension in lower case (the LFS patterns
+    are) and the web versions of each photo beside it."""
+    out: Bundle = {}
+    for path, data in bundle.items():
+        base, _, ext = path.rpartition(".")
+        if path.split("/")[0] not in PHOTO_FOLDERS or ext.lower() not in PHOTO_TYPES:
+            out[path] = data
+            continue
+        out[f"{base}.{ext.lower()}"] = data
+        for w in WEB_WIDTHS:
+            out[f"{base}-{w}.webp"] = web_version(data, int(w))
+    return out
+
+
+class PhotoSink:
+    """Adds the web versions of the photos, then submits with `sink`, whose
+    LfsStore uploads them. The LFS patterns come from .gitattributes on the
+    base branch. A photo that no pattern tracks stops the submission: it must
+    not go into git as a plain file."""
+
+    def __init__(self, sink: GitHubPRSink):
+        self.sink = sink
+
+    async def submit(self, bundle, contributor, report):
+        s = self.sink
+        text = await s.repo.get_file(".gitattributes", ref=s.base)
+        s.lfs.patterns = patterns(text.decode())
+        bundle = await asyncio.to_thread(with_web_versions, bundle)
+        for p in bundle:
+            in_folder = p.split("/")[0] in PHOTO_FOLDERS
+            if in_folder and not tracked(f"{s.folder}/id/{p}", s.lfs.patterns):
+                raise ValueError(f"no LFS pattern of .gitattributes tracks {p}")
+        return await s.submit(bundle, contributor, report)
+
+    async def open_count(self) -> int:
+        return await self.sink.open_count()
+
+
 def contribution_routes(
     settings,
     repo: Repo | None = None,
     load_dataset: Callable[[], Awaitable[bytes]] | None = None,
+    lfs: LfsStore | None = None,
 ) -> APIRouter:
     if repo is None:
         repo = github_repo(settings)
+    if lfs is None:
+        lfs = lfs_store(settings)
     load = load_dataset or fetch_dataset(dataset_url(settings))
     reviewers = [
         r.strip() for r in str(settings.contributions_reviewers).split(",") if r.strip()
     ]
-    sink = GitHubPRSink(repo, base=settings.contributions_base, reviewers=reviewers)
+    sink = GitHubPRSink(
+        repo, base=settings.contributions_base, reviewers=reviewers, lfs=lfs
+    )
     pipeline = Pipeline(
         make_validator(cached(load)),
-        sink,
+        sink if lfs is None else PhotoSink(sink),
         max_open=settings.contributions_max_open,
     )
+    # Without LFS, the upload drops the photos with a warning.
+    if lfs is None:
+        files = {"allow": ALLOW, "skip": SKIP}
+    else:
+        files = {"allow": ALLOW_PHOTOS, "ignore_case": True}
     router = APIRouter(dependencies=[Depends(request_limits())])
     router.include_router(
-        contribution_router(pipeline, enabled=repo is not None, allow=ALLOW, skip=SKIP)
+        contribution_router(pipeline, enabled=repo is not None, **files)
     )
     return router

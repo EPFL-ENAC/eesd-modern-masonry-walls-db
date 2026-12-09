@@ -117,12 +117,23 @@ The backend reads these environment variables.
 | `GITHUB_APP_PRIVATE_KEY` | none | GitHub App private key (PEM). |
 | `GITHUB_APP_INSTALLATION_ID` | none | GitHub App installation ID on the repository. |
 | `GITHUB_TOKEN` | none | A token to use instead of the App. |
+| `LFS_CLIENT_ID` | none | Keycloak client of the Git LFS server that may write (`lfs:EPFL-ENAC:write`). |
+| `LFS_CLIENT_SECRET` | none | Its secret. |
+| `LFS_URL` | the `.lfsconfig` URL of the data repository | Git LFS endpoint of the data repository. |
+| `LFS_TOKEN_URL` | the token endpoint of `enac-it-sso2.epfl.ch` (realm EPFL) | Keycloak token endpoint. |
 
 Contributions open when all three `GITHUB_APP_*` variables are set, or
 `GITHUB_TOKEN`. Without them, `/api/contributions` answers 503 and
 `/api/validate` still works. The App or token needs `contents: write` and
 `pull_requests: write` on the repository. The deployment does not set these
 credentials yet.
+
+Photos need `LFS_CLIENT_ID` and `LFS_CLIENT_SECRET`. With them, the upload
+takes JPEG and PNG photos. For each photo the backend makes the two WebP web
+versions (512 and 1920 px). For each submission it gets a new Keycloak token,
+uploads the files to the Git LFS server, and commits their pointer files. The LFS patterns come from
+the `.gitattributes` of the data repository. Without the LFS variables, the
+upload skips the photos with a warning.
 
 ## Correcting the dataset
 
