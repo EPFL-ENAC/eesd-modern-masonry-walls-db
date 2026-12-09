@@ -29,8 +29,9 @@ export type SubmitResult =
   | { kind: 'issues'; issues: Issue[] }
   | Failure
 
-// Photos are not accepted yet (the curator asks for them): they are listed as skipped.
-const IMAGE = /\.(jpe?g|png|webp|gif|tiff?|heic)$/i
+// JPEG and PNG photos go to the server: it takes them when it has Git LFS, and
+// skips them with a warning when it has not. Other image types are not sent.
+const IMAGE = /\.(webp|gif|tiff?|heic)$/i
 
 function split(all: PickedFile[]): Picked {
   return {

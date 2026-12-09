@@ -14,17 +14,21 @@ const issue = (file: string | null, severity: Issue['severity'], message = ''): 
 })
 
 describe('filesFromInput', () => {
-  it('keeps relative paths and skips images', () => {
+  it('keeps relative paths, sends JPEG and PNG photos, skips other images', () => {
     const picked = filesFromInput([
       file('fd_curve_X.csv', 'masonry_walls/02_fd_curve/fd_curve_X.csv'),
       file('README.txt'),
-      file('fig_setup_X.jpg', 'masonry_walls/07_fig_setup/fig_setup_X.jpg')
+      file('fig_setup_X.JPG', 'masonry_walls/07_fig_setup/fig_setup_X.JPG'),
+      file('fig_mat_X.png', 'masonry_walls/09_fig_materials/fig_mat_X.png'),
+      file('fig_cracks_X.heic', 'masonry_walls/10_fig_cracks/fig_cracks_X.heic')
     ])
     expect(picked.files.map((f) => f.path)).toEqual([
       'masonry_walls/02_fd_curve/fd_curve_X.csv',
-      'README.txt'
+      'README.txt',
+      'masonry_walls/07_fig_setup/fig_setup_X.JPG',
+      'masonry_walls/09_fig_materials/fig_mat_X.png'
     ])
-    expect(picked.skipped).toEqual(['masonry_walls/07_fig_setup/fig_setup_X.jpg'])
+    expect(picked.skipped).toEqual(['masonry_walls/10_fig_cracks/fig_cracks_X.heic'])
   })
 })
 
