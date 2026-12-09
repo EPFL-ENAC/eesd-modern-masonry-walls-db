@@ -13,6 +13,7 @@ dependencies = [
   "enacit4r-contrib[github]",
   "httpx>=0.29.0,<1",
   "mmw-data",
+  "pillow>=11,<13",
 ]
 
 [dependency-groups]
@@ -25,8 +26,10 @@ dev = [
 ]
 
 [tool.uv.sources]
-enacit4r-contrib = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib", tag = "0.6.1" }
-mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", tag = "tools-0.2.2", subdirectory = "tools" }
+# Draft pins on branch commits (enacit4r-contrib feat/lfs, data feat/lfs-photos).
+# At release: enacit4r-contrib tag 0.7.0, mmw-data tag tools-0.3.0.
+enacit4r-contrib = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib", rev = "2bdc0cdfb0f6e9b5abdbab08e4f47663d8033561" }
+mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", rev = "4686f0b9a3ff06bf378d3d5c8750a283e092f5e3", subdirectory = "tools" }
 
 [build-system]
 requires = ["hatchling"]

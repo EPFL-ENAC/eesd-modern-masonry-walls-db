@@ -1,18 +1,26 @@
+import base64
 import csv
+import hashlib
 import io
+import json
 from collections import deque
 from pathlib import Path
 
 import httpx
+import httpx2
+from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
 from fastapi import FastAPI
 from mmw_data.validate import DATABASE_CSV, main
+from PIL import Image
 
 from modernmasonrydatabase.config import settings
 from modernmasonrydatabase.contribution_api import (
     BodyLimit,
     contribution_routes,
+    lfs_store,
     prune,
+    web_version,
 )
 
 # From the data repository: the 4 header rows, the row of N_id 227 with its
@@ -59,21 +67,22 @@ CONTRIBUTOR = {"name": "Ada Tester", "email": "ada@example.org", "institution": 
 
 def _settings(**values):
     s = settings.dynaconf_clone()
-    for key in ("github_app_id", "github_app_private_key", "github_token"):
+    keys = ("github_app_id", "github_app_private_key", "github_token")
+    for key in keys + ("lfs_client_id", "lfs_client_secret"):
         s.set(key, None)
     for key, value in values.items():
         s.set(key, value)
     return s
 
 
-def _client(repo=None, calls=None, **values) -> httpx.AsyncClient:
+def _client(repo=None, calls=None, lfs=None, **values) -> httpx.AsyncClient:
     async def load() -> bytes:
         if calls is not None:
             calls.append(1)
         return DATASET
 
     app = FastAPI()
-    app.include_router(contribution_routes(_settings(**values), repo, load))
+    app.include_router(contribution_routes(_settings(**values), repo, load, lfs))
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
@@ -179,3 +188,134 @@ async def test_large_bodies_are_refused():
         assert r.status_code == 413, r.text
         assert "too large" in r.json()["detail"]
         assert (await c.post("/validate")).status_code == 200
+
+
+GITATTRIBUTES = (DATA / "gitattributes").read_bytes()
+
+
+def _jpeg(width=64, height=32, orientation=None) -> bytes:
+    out = io.BytesIO()
+    exif = Image.Exif()
+    if orientation:
+        exif[0x0112] = orientation
+    Image.new("RGB", (width, height), "red").save(out, "JPEG", exif=exif)
+    return out.getvalue()
+
+
+class FakeSso:
+    """The Keycloak token endpoint: a new token for each client credentials grant."""
+
+    def __init__(self):
+        self.grants = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.grants.append((request.content, request.headers["authorization"]))
+        return httpx2.Response(200, json={"access_token": f"jwt{len(self.grants)}"})
+
+
+class FakeLfs:
+    """The LFS server: batch API and basic transfer, checks the SHA256."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+        self.auth: set[str] = set()
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.auth.add(request.headers.get("authorization", ""))
+        url = str(request.url)
+        if url.endswith("/objects/batch"):
+            objects = json.loads(request.content)["objects"]
+            for o in objects:
+                o["actions"] = {"upload": {"href": f"{url}/../object/{o['oid']}"}}
+            return httpx2.Response(200, json={"objects": objects})
+        if request.method == "PUT":
+            oid = url.rsplit("/", 1)[-1]
+            assert hashlib.sha256(request.content).hexdigest() == oid
+            self.objects[oid] = request.content
+            return httpx2.Response(200)
+        return httpx2.Response(404)
+
+
+def _lfs(sso: FakeSso, server: FakeLfs, **values):
+    values = {"lfs_client_id": "lfs:EPFL-ENAC:write", "lfs_client_secret": "x"} | values
+    return lfs_store(
+        _settings(**values),
+        client=httpx2.AsyncClient(transport=httpx2.MockTransport(server)),
+        token_client=httpx2.AsyncClient(transport=httpx2.MockTransport(sso)),
+    )
+
+
+def _photo_kit() -> dict[str, bytes]:
+    row = _example()
+    row[HEADER[3].index("Crack measurements")] = "DIC"
+    return _kit(row) | {
+        f"07_fig_setup/fig_setup_{NAME}.JPG": _jpeg(),
+        f"10_fig_cracks/fig_cracks_{NAME}.png": _png(),
+    }
+
+
+def _png() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGBA", (40, 20)).save(out, "PNG")
+    return out.getvalue()
+
+
+def test_no_lfs_credentials_no_lfs_store():
+    assert lfs_store(_settings()) is None
+    assert lfs_store(_settings(lfs_client_id="id")) is None
+
+
+async def test_photos_go_to_lfs_and_the_pr_holds_pointers(tmp_path):
+    sso, server = FakeSso(), FakeLfs()
+    repo = FakeRepo(branches={"dev": {".gitattributes": GITATTRIBUTES}})
+    bundle = _photo_kit()
+    async with _client(repo, lfs=_lfs(sso, server)) as c:
+        r = await c.post("/validate", files=_files(bundle))
+        assert r.json() == {"valid": True, "issues": []}, r.text
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(bundle))
+    assert r.status_code == 201, r.text
+    sub = f"submissions/{r.json()['id']}"
+    files = repo.commits[0]["files"]
+    photos = {p: d for p, d in files.items() if "/fig_" in p}
+    assert sorted(p.removeprefix(sub + "/") for p in photos) == [
+        f"07_fig_setup/fig_setup_{NAME}-1920.webp",
+        f"07_fig_setup/fig_setup_{NAME}-512.webp",
+        f"07_fig_setup/fig_setup_{NAME}.jpg",
+        f"10_fig_cracks/fig_cracks_{NAME}-1920.webp",
+        f"10_fig_cracks/fig_cracks_{NAME}-512.webp",
+        f"10_fig_cracks/fig_cracks_{NAME}.png",
+    ]
+    # Each photo is a pointer to an object the LFS server holds.
+    assert {pointer(o) for o in server.objects.values()} == set(photos.values())
+    jpeg = bundle[f"07_fig_setup/fig_setup_{NAME}.JPG"]
+    assert photos[f"{sub}/07_fig_setup/fig_setup_{NAME}.jpg"] == pointer(jpeg)
+    basic = base64.b64encode(b"lfs:EPFL-ENAC:write:x").decode()
+    assert sso.grants == [(b"grant_type=client_credentials", f"Basic {basic}")]
+    assert server.auth == {"Basic " + base64.b64encode(b"git:jwt1").decode()}
+    # The data repository's check of the pull request passes on the pointers.
+    for path, data in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(data)
+    assert main([str(tmp_path / sub), "--dataset", str(DATA / DATABASE_CSV)]) == 0
+
+
+async def test_an_untracked_photo_stops_the_submission():
+    sso, server = FakeSso(), FakeLfs()
+    no_webp = b"".join(
+        line for line in GITATTRIBUTES.splitlines(True) if b".webp" not in line
+    )
+    repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
+    async with _client(repo, lfs=_lfs(sso, server)) as c:
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+    assert r.status_code == 502
+    assert repo.commits == [] and server.objects == {}
+
+
+def test_web_version_is_upright_and_never_larger():
+    # EXIF orientation 6: the camera held the photo turned by 90 degrees.
+    big = Image.open(io.BytesIO(web_version(_jpeg(3000, 1000, orientation=6), 1920)))
+    assert big.format == "WEBP" and big.size == (1000, 3000)
+    big = Image.open(io.BytesIO(web_version(_jpeg(3000, 1000), 512)))
+    assert big.size == (512, 171)
+    small = Image.open(io.BytesIO(web_version(_png(), 512)))
+    assert small.size == (40, 20) and small.mode == "RGBA"
