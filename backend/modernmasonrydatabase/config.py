@@ -22,5 +22,18 @@ settings = Dynaconf(
         Validator("github_app_private_key", default=None),
         Validator("github_app_installation_id", default=None),
         Validator("github_token", default=None),
+        # Photos go to the Git LFS server of the data repository (its .lfsconfig).
+        Validator(
+            "lfs_url",
+            default="https://enac-it-git-lfs.epfl.ch/api/EPFL-ENAC/"
+            "eesd-modern-masonry-walls-data",
+        ),
+        Validator(
+            "lfs_token_url",
+            default="https://enac-it-sso2.epfl.ch/realms/EPFL/protocol/"
+            "openid-connect/token",
+        ),
+        Validator("lfs_client_id", default=None),
+        Validator("lfs_client_secret", default=None),
     ],
 )

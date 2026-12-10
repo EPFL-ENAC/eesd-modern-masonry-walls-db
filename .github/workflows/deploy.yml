@@ -23,14 +23,12 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # v3.11.0+: pulls LFS from the server named in .lfsconfig (ENAC-IT's).
-    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@3739f2a12ba55f4546dd261e68d9d8d435bdfe6f # v4.2.0
+      # GitHub signs a token for this run, and ENAC-IT's LFS server accepts it
+      # in place of a secret: it reads this repository and the data repository.
+      id-token: write
+    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@98bde2cf65f94dfc4ac5301d6b22fa4829fb387b # v4.3.0
     secrets:
       token: ${{ secrets.CD_TOKEN }}
-      # ENAC-IT Git LFS server, full-access token (Infisical epfl-enac/git-lfs):
-      # GitHub runners are outside the EPFL network.
-      lfs_username: ${{ secrets.GIT_LFS_AUTH_USERNAME }}
-      lfs_password: ${{ secrets.GIT_LFS_AUTH_PASSWORD }}
     with:
       skip_vulnerability_scan: false
       org: epfl-eesd
