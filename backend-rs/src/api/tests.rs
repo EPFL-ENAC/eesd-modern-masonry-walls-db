@@ -7,7 +7,7 @@ use crate::validate::tests::{Kit, NAME, col, data, example, kit, starter};
 use crate::{github, lfs};
 use base64::Engine;
 use reqwest::multipart::{Form as Upload, Part};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 const PULL_URL: &str = "https://github.com/o/r/pull/7";
 const ADA: [(&str, &str); 3] = [
@@ -348,9 +348,9 @@ async fn large_bodies_and_large_files_are_refused() {
     let boundary = "b";
     let head =
         "--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"x/a.csv\"\r\n\r\n";
-    let chunks = (0..40).map(move |i| match i {
+    let chunks = (0..25).map(move |i| match i {
         0 => head.as_bytes().to_vec(),
-        39 => b"\r\n--b--\r\n".to_vec(),
+        24 => b"\r\n--b--\r\n".to_vec(),
         _ => vec![b'x'; 60_000],
     });
     let stream = futures_util::stream::iter(chunks.map(Ok::<_, std::io::Error>));

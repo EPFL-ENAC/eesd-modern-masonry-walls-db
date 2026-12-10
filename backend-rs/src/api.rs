@@ -8,17 +8,20 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::{Body, Bytes};
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Multipart, Request, State};
-use axum::http::header::CONTENT_LENGTH;
+use axum::http::header::{CONNECTION, CONTENT_LENGTH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncWriteExt, BufWriter};
 use unicode_normalization::UnicodeNormalization;
@@ -187,7 +190,8 @@ pub fn router(cfg: Config) -> Router {
         .route("/validate", post(validate))
         .route("/contributions", post(contribute))
         .fallback(async || detail(StatusCode::NOT_FOUND, "Not Found"))
-        .layer(DefaultBodyLimit::max(body_max as usize))
+        // `body_limit` is the limit.
+        .layer(DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             body_limit,
@@ -206,18 +210,44 @@ fn report(issues: &[Issue]) -> Value {
 
 fn too_large(app: &App) -> Response {
     let message = format!("Upload too large (max {} bytes)", app.body_max);
-    detail(StatusCode::PAYLOAD_TOO_LARGE, message)
+    let mut response = detail(StatusCode::PAYLOAD_TOO_LARGE, message);
+    // A part of the body can be unread: the connection is not used again.
+    let close = axum::http::HeaderValue::from_static("close");
+    response.headers_mut().insert(CONNECTION, close);
+    response
 }
 
-/// 413 to a body that declares more than the limit. A body without a length
-/// is refused when it passes the limit (`DefaultBodyLimit`, see `spool`).
+/// 413 to a body over the limit, declared (Content-Length) or not.
+///
+/// The rest of the body is read and dropped before the answer, up to twice
+/// the limit: a client that still sends when the connection closes does not
+/// get the answer. The route sees the body up to the limit.
 async fn body_limit(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let max = app.body_max;
     let length = request.headers().get(CONTENT_LENGTH);
     let length = length.and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    if length.is_some_and(|n| n > app.body_max) {
+    let over = Arc::new(AtomicBool::new(false));
+    let flag = over.clone();
+    let (parts, body) = request.into_parts();
+    let counted = body.into_data_stream().scan(0u64, move |read, chunk| {
+        *read += chunk.as_ref().map_or(0, |c| c.len() as u64);
+        if *read > max {
+            flag.store(true, Ordering::Relaxed);
+        }
+        // An empty chunk takes the place of each one over the limit.
+        let chunk = chunk.map(|c| if *read > max { Bytes::new() } else { c });
+        std::future::ready((*read <= 2 * max).then_some(chunk))
+    });
+    if length.is_some_and(|n| n > max) {
+        counted.for_each(async |_| ()).await;
         return too_large(&app);
     }
-    next.run(request).await
+    let request = Request::from_parts(parts, Body::from_stream(counted));
+    let response = next.run(request).await;
+    match over.load(Ordering::Relaxed) {
+        true => too_large(&app),
+        false => response,
+    }
 }
 
 /// The last X-Forwarded-For entry (the ingress adds it), else the peer.
@@ -281,10 +311,7 @@ async fn spool(
     };
     // Python reads a body that is not multipart as an empty form.
     let Ok(mut form) = form else { return Ok(out) };
-    let bad = |e: MultipartError| match e.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => too_large(app),
-        _ => detail(StatusCode::BAD_REQUEST, e.body_text()),
-    };
+    let bad = |e: MultipartError| detail(StatusCode::BAD_REQUEST, e.body_text());
     let refuse = |m: String| detail(StatusCode::BAD_REQUEST, m);
     let io = |e: std::io::Error| detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let (mut files, mut fields, mut total) = (0, 0, 0u64);
