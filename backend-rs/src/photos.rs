@@ -146,11 +146,11 @@ pub fn encode(image: &DynamicImage, t: &mut Timing) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A JPEG of `w` x `h` with an EXIF orientation tag.
-    fn jpeg(w: usize, h: usize, orientation: u8) -> Vec<u8> {
+    pub(crate) fn jpeg(w: usize, h: usize, orientation: u8) -> Vec<u8> {
         let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
         c.set_size(w, h);
         let mut c = c.start_compress(Vec::new()).unwrap();

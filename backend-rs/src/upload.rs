@@ -66,6 +66,8 @@ pub type Bundle = Vec<(String, PathBuf)>;
 pub fn read_upload(
     parts: Vec<(String, PathBuf)>,
     allow: &[String],
+    skip: &[String],
+    ignore_case: bool,
     limits: Limits,
     dir: &Path,
 ) -> Result<(Bundle, Vec<Issue>), BundleError> {
@@ -139,11 +141,21 @@ pub fn read_upload(
     let mut bundle = Bundle::new();
     let mut issues = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let lower: Vec<String> = allow.iter().map(|g| g.to_lowercase()).collect();
+    let matches = |path: &str, globs: &[String]| match ignore_case {
+        true => globs
+            .iter()
+            .any(|g| fnmatch(&path.to_lowercase(), &g.to_lowercase())),
+        false => globs.iter().any(|g| fnmatch(path, g)),
+    };
     for (path, local) in files {
         if !seen.insert(path.clone()) {
             issues.push(Issue::error("Duplicate file", Some(&path)));
-        } else if !lower.iter().any(|g| fnmatch(&path.to_lowercase(), g)) {
+        } else if matches(&path, skip) {
+            issues.push(Issue {
+                severity: "warning",
+                ..Issue::error("Skipped: this upload does not take this file", Some(&path))
+            });
+        } else if !matches(&path, allow) {
             issues.push(Issue::error(
                 "Unexpected file: not part of the template",
                 Some(&path),
@@ -354,7 +366,8 @@ mod tests {
     fn unsafe_zip_entry_refuses_the_upload() {
         let dir = tempfile::tempdir().unwrap();
         let p = zip_part(dir.path(), "x.zip", &[("../evil.csv", b"x")]);
-        let err = read_upload(vec![p], &allow(), Limits::default(), dir.path()).unwrap_err();
+        let err =
+            read_upload(vec![p], &allow(), &[], true, Limits::default(), dir.path()).unwrap_err();
         assert!(err.0.starts_with("Unsafe path"), "{err:?}");
     }
 
@@ -372,8 +385,15 @@ mod tests {
                 ("n1/other.txt", b"3"),
             ],
         );
-        let (bundle, issues) =
-            read_upload(vec![p.clone()], &allow(), Limits::default(), dir.path()).unwrap();
+        let (bundle, issues) = read_upload(
+            vec![p.clone()],
+            &allow(),
+            &[],
+            true,
+            Limits::default(),
+            dir.path(),
+        )
+        .unwrap();
         let paths: Vec<_> = bundle.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, ["a.csv", "07_fig_setup/X.JPG"]);
         assert_eq!(std::fs::read(&bundle[1].1).unwrap(), b"2");
@@ -395,19 +415,19 @@ mod tests {
             part(dir.path(), "b.csv", b"1"),
             part(dir.path(), "c.csv", b"1"),
         ];
-        let err = read_upload(three, &allow(), small, dir.path()).unwrap_err();
+        let err = read_upload(three, &allow(), &[], true, small, dir.path()).unwrap_err();
         assert_eq!(err.0, "Too many files (max 2)");
 
         // An entry larger than the cap, whatever size the archive declares.
         let big = zip_part(dir.path(), "x.zip", &[("a.csv", &[b'x'; 11])]);
-        let err = read_upload(vec![big], &allow(), small, dir.path()).unwrap_err();
+        let err = read_upload(vec![big], &allow(), &[], true, small, dir.path()).unwrap_err();
         assert_eq!(err.0, "File too large: a.csv (max 10 bytes)");
 
         let total = vec![
             part(dir.path(), "a.csv", &[b'x'; 8]),
             part(dir.path(), "b.csv", &[b'x'; 8]),
         ];
-        let err = read_upload(total, &allow(), small, dir.path()).unwrap_err();
+        let err = read_upload(total, &allow(), &[], true, small, dir.path()).unwrap_err();
         assert_eq!(err.0, "Upload too large (max 15 bytes)");
     }
 
@@ -418,10 +438,12 @@ mod tests {
             part(dir.path(), "a.csv", b"1"),
             part(dir.path(), "a.csv", b"2"),
         ];
-        let (bundle, issues) = read_upload(parts, &allow(), Limits::default(), dir.path()).unwrap();
+        let (bundle, issues) =
+            read_upload(parts, &allow(), &[], true, Limits::default(), dir.path()).unwrap();
         assert_eq!(bundle.len(), 1);
         assert_eq!(issues[0].message, "Duplicate file");
-        let (_, issues) = read_upload(vec![], &allow(), Limits::default(), dir.path()).unwrap();
+        let (_, issues) =
+            read_upload(vec![], &allow(), &[], true, Limits::default(), dir.path()).unwrap();
         assert_eq!(issues[0].message, "No files to submit");
     }
 
@@ -439,6 +461,8 @@ mod tests {
         let (bundle, _) = read_upload(
             vec![("u.tgz".into(), path)],
             &allow(),
+            &[],
+            true,
             Limits::default(),
             dir.path(),
         )

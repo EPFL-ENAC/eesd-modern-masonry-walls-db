@@ -51,7 +51,6 @@ const PHOTO_TYPES: [&str; 3] = ["jpg", "jpeg", "png"];
 const WEB_WIDTHS: [&str; 2] = ["512", "1920"];
 const MAX_PHOTO_BYTES: u64 = 20 << 20;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
-#[allow(dead_code)]
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
     REFERENCES_CSV,
@@ -62,7 +61,6 @@ pub const ALLOW: [&str; 8] = [
     "05_bilinear_curve_Pavia/*.csv",
     "06_bilinear_curve_EPFL/*.csv",
 ];
-#[allow(dead_code)]
 pub const SKIP: [&str; 4] = [
     "07_fig_setup/*",
     "08_fig_failmode/*",
@@ -72,7 +70,6 @@ pub const SKIP: [&str; 4] = [
 
 /// The upload globs with Git LFS: `ALLOW` and the photos. Match them in any
 /// case: cameras write .JPG.
-#[allow(dead_code)]
 pub fn allow_photos() -> Vec<String> {
     let mut out: Vec<String> = ALLOW.iter().map(|s| s.to_string()).collect();
     for (d, _) in PHOTO_FOLDERS {
@@ -940,4 +937,4 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

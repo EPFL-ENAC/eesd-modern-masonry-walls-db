@@ -8,9 +8,6 @@
 //! A text file goes inside a tree request (`content`), in batches of
 //! `MAX_TREE_BYTES`. Only a file that is not UTF-8 needs a blob request.
 
-// The routes do not call this module yet.
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -692,7 +689,7 @@ fn api_error(status: StatusCode, data: &Value) -> ApiError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
     use aws_lc_rs::rsa::KeySize;
@@ -705,24 +702,24 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    struct Seen {
-        method: String,
+    pub(crate) struct Seen {
+        pub(crate) method: String,
         /// The path with its query, as it came.
-        path: String,
+        pub(crate) path: String,
         headers: HeaderMap,
-        body: Value,
+        pub(crate) body: Value,
     }
 
     /// A fake GitHub. It records each request.
     #[derive(Default)]
-    struct Stub {
-        seen: Vec<Seen>,
+    pub(crate) struct Stub {
+        pub(crate) seen: Vec<Seen>,
         /// (end of the path, status, headers, body): each one answers the
         /// next request to that path, once, in place of the normal answer.
         faults: Vec<Fault>,
         /// The head branches of the open pull requests.
-        open: Vec<String>,
-        contents: HashMap<String, Value>,
+        pub(crate) open: Vec<String>,
+        pub(crate) contents: HashMap<String, Value>,
         blobs: HashMap<String, String>,
         expires_at: String,
         new_blobs: usize,
@@ -730,7 +727,7 @@ mod tests {
     }
 
     type Fault = (&'static str, u16, Vec<(&'static str, &'static str)>, Value);
-    type Shared = Arc<Mutex<Stub>>;
+    pub(crate) type Shared = Arc<Mutex<Stub>>;
 
     async fn answer(
         State(stub): State<Shared>,
@@ -813,7 +810,7 @@ mod tests {
         Json(data).into_response()
     }
 
-    fn serve(listener: tokio::net::TcpListener) -> Shared {
+    pub(crate) fn serve(listener: tokio::net::TcpListener) -> Shared {
         let stub = Shared::default();
         let app = Router::new()
             .fallback(answer)

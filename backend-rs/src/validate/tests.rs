@@ -5,14 +5,14 @@
 use super::*;
 use std::sync::LazyLock;
 
-const NAME: &str = "SW0.1-new";
+pub(crate) const NAME: &str = "SW0.1-new";
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0 a jpeg";
 const WEBP: &[u8] = b"RIFF\x00\x00\x00\x00WEBPVP8 ";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n...";
 
-type Kit = BTreeMap<String, Vec<u8>>;
+pub(crate) type Kit = BTreeMap<String, Vec<u8>>;
 
-fn data() -> PathBuf {
+pub(crate) fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
@@ -45,11 +45,11 @@ fn csv(rows: &[Vec<String>]) -> Vec<u8> {
 }
 
 /// As `COL` in Python: the last column with this name.
-fn col(name: &str) -> usize {
+pub(crate) fn col(name: &str) -> usize {
     HEADER[3].iter().rposition(|n| strip(n) == name).unwrap()
 }
 
-fn example() -> Vec<String> {
+pub(crate) fn example() -> Vec<String> {
     let all = rows(&DATASET);
     let mut row = all[4..].iter().find(|r| r[N_ID] == "227").unwrap().clone();
     row[N_ID] = String::new();
@@ -59,7 +59,7 @@ fn example() -> Vec<String> {
     row
 }
 
-fn kit(rows: &[Vec<String>]) -> Kit {
+pub(crate) fn kit(rows: &[Vec<String>]) -> Kit {
     let mut all = HEADER.clone();
     all.extend(rows.iter().cloned());
     let mut bundle = Kit::from([
@@ -77,7 +77,7 @@ fn kit(rows: &[Vec<String>]) -> Kit {
     bundle
 }
 
-fn starter() -> Kit {
+pub(crate) fn starter() -> Kit {
     kit(&[example()])
 }
 

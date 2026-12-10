@@ -247,7 +247,7 @@ fn headers(action: &Action) -> Result<HeaderMap, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::extract::{Path as UrlPath, Request, State};
     use axum::routing::{post, put};
@@ -255,19 +255,19 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
-    struct Seen {
+    pub(crate) struct Seen {
         tokens: usize,
         batch_sizes: Vec<usize>,
         /// (oid, Authorization sent, Content-Length, chunked, sha256 ok)
-        puts: Vec<(String, bool, Option<String>, bool, bool)>,
+        pub(crate) puts: Vec<(String, bool, Option<String>, bool, bool)>,
         verified: Vec<String>,
     }
 
-    type Shared = Arc<Mutex<Seen>>;
+    pub(crate) type Shared = Arc<Mutex<Seen>>;
 
     /// A fake LFS server. Odd objects get an upload URL on another host name
     /// ("localhost" instead of "127.0.0.1"): they must get no credentials.
-    async fn fake() -> (String, Shared) {
+    pub(crate) async fn fake() -> (String, Shared) {
         let seen = Shared::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
