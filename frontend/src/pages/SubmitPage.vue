@@ -62,6 +62,15 @@
           <q-icon :name="matUpload" size="1.5rem" />
           <p class="drop-title">{{ t('submit.dropTitle') }}</p>
           <p class="drop-text">{{ t('submit.dropText') }}</p>
+          <p v-if="limitsInfo" class="drop-text">
+            {{
+              t('submit.limits', {
+                files: limitsInfo.max_files,
+                file: size(limitsInfo.max_file_bytes),
+                total: size(limitsInfo.max_total_bytes)
+              })
+            }}
+          </p>
           <div class="drop-actions">
             <button
               type="button"
@@ -186,9 +195,20 @@
             </button>
           </div>
           <p v-if="failure" class="epfl-alert epfl-alert-danger" role="alert">{{ failure }}</p>
-          <div v-if="sending" class="submit-progress" role="status" aria-live="polite">
-            <q-linear-progress indeterminate color="primary" />
-            <p>{{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}</p>
+          <div v-if="checking || sending" class="submit-progress" role="status" aria-live="polite">
+            <template v-if="uploading">
+              <q-linear-progress :value="sent / total" color="primary" />
+              <p>{{ t('submit.uploading', { p: percent, sent: mb(sent), total: mb(total) }) }}</p>
+            </template>
+            <template v-else>
+              <q-linear-progress indeterminate color="primary" />
+              <p v-if="sending">
+                {{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}
+              </p>
+              <p v-else>
+                {{ t('submit.checkingDetail', { n: picked.files.length, s: elapsed }) }}
+              </p>
+            </template>
           </div>
           <p v-if="receipt" class="epfl-alert epfl-alert-success" role="status">
             {{ t('submit.receipt', { id: receipt.id }) }}
@@ -278,7 +298,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   matAdd,
@@ -299,9 +319,12 @@ import {
   filesFromDrop,
   filesFromInput,
   groupIssues,
+  limits,
+  overLimit,
   submit,
   validate,
   type Contributor,
+  type Limits,
   type Failure,
   type Issue,
   type Picked,
@@ -384,8 +407,27 @@ const checking = ref(false)
 const sending = ref(false)
 // A failed check or submission, shown beside the buttons.
 const failure = ref('')
-// Seconds since Submit: a large upload takes a while, and a counter shows that it moves.
+// Seconds since Check or Submit, and the bytes the browser has sent: a large upload
+// takes a while, and both show that it moves.
 const elapsed = ref(0)
+const sent = ref(0)
+const total = ref(0)
+const uploading = computed(() => total.value > 0 && sent.value < total.value)
+const percent = computed(() => Math.floor((100 * sent.value) / Math.max(total.value, 1)))
+const mb = (bytes: number) => (bytes / 1e6).toFixed(0)
+const onProgress = (s: number, t: number) => {
+  sent.value = s
+  total.value = t
+}
+
+/** Resets the progress and counts the seconds; the returned function stops the count. */
+function track(): () => void {
+  elapsed.value = 0
+  sent.value = 0
+  total.value = 0
+  const timer = setInterval(() => elapsed.value++, 1000)
+  return () => clearInterval(timer)
+}
 const receipt = ref<{ id: string; url: string } | null>(null)
 const who = reactive<Contributor>({ name: '', email: '', institution: '', orcid: '', note: '' })
 
@@ -410,12 +452,31 @@ const failed = (f: Failure) =>
     ? t('submit.serverError', { email: CONTACT })
     : f.message || t('submit.failed', { status: f.status })
 
+// The server's upload limits, shown by the drop zone and checked before an upload.
+const limitsInfo = ref<Limits | null>(null)
+onMounted(async () => {
+  limitsInfo.value = await limits()
+})
+const size = (bytes: number) =>
+  bytes >= 2 ** 30 ? `${+(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`
+
 function use(p: Picked) {
   picked.value = p
   check.value = null
   receipt.value = null
   error.value = ''
   failure.value = ''
+  const over = limitsInfo.value && overLimit(p.files, limitsInfo.value)
+  if (over && limitsInfo.value) {
+    const l = limitsInfo.value
+    failure.value =
+      over.kind === 'files'
+        ? t('submit.tooManyFiles', { n: p.files.length, max: l.max_files })
+        : over.kind === 'file'
+          ? t('submit.fileTooLarge', { name: over.name, max: size(l.max_file_bytes) })
+          : t('submit.tooLarge', { max: size(l.max_total_bytes) })
+    return
+  }
   if (p.files.length) void runCheck()
 }
 
@@ -438,12 +499,14 @@ async function runCheck() {
   const files = picked.value.files
   checking.value = true
   failure.value = ''
+  const stop = track()
   try {
-    const r = await validate(files)
+    const r = await validate(files, onProgress)
     if (files !== picked.value.files) return // the files changed while checking
     if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
     else failure.value = failed(r)
   } finally {
+    stop()
     checking.value = false
   }
 }
@@ -453,15 +516,14 @@ async function send() {
   const files = picked.value.files
   sending.value = true
   failure.value = ''
-  elapsed.value = 0
-  const timer = setInterval(() => elapsed.value++, 1000)
+  const stop = track()
   try {
-    const r = await submit(files, who)
+    const r = await submit(files, who, onProgress)
     if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
     else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
     else failure.value = failed(r)
   } finally {
-    clearInterval(timer)
+    stop()
     sending.value = false
   }
 }
