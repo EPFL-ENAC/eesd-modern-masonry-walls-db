@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import tempfile
 from collections import deque
 from pathlib import Path
 from urllib.parse import parse_qsl
@@ -18,6 +19,7 @@ from PIL import Image
 from modernmasonrydatabase.config import settings
 from modernmasonrydatabase.contribution_api import (
     BodyLimit,
+    _PhotosOutOfItems,
     contribution_routes,
     dataset_url,
     lfs_store,
@@ -366,3 +368,58 @@ def test_web_version_is_upright_and_never_larger():
     assert big.size == (512, 171)
     small = Image.open(io.BytesIO(web_version(_png(), 512)))
     assert small.size == (40, 20) and small.mode == "RGBA"
+
+
+def test_web_version_reads_a_photo_file(tmp_path):
+    jpeg = _jpeg(3000, 1000, orientation=6)
+    (tmp_path / "photo").write_bytes(jpeg)
+    assert web_version(tmp_path / "photo", 512) == web_version(jpeg, 512)
+
+
+async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
+    # The request writes its files to TMPDIR, then removes them.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    seen = []
+    items = _PhotosOutOfItems.items
+
+    def spy(bundle):
+        seen.append([p for p, _ in items(bundle)])
+        return items(bundle)
+
+    monkeypatch.setattr(_PhotosOutOfItems, "items", spy)
+    sso, server = FakeSso(), FakeLfs()
+    repo = FakeRepo(branches={"dev": {".gitattributes": GITATTRIBUTES}})
+    bad = _photo_kit() | {f"07_fig_setup/fig_setup_{NAME}.JPG": b"not a photo"}
+    async with _client(repo, lfs=_lfs(sso, server)) as c:
+        r = await c.post("/validate", files=_files(bad))
+        # The photo check still reads each photo.
+        assert {"message": "not a JPG image"}.items() <= r.json()["issues"][0].items()
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        assert r.status_code == 201, r.text
+    # The curve check never got the photos through items().
+    assert seen and not any("fig_" in p for paths in seen for p in paths)
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    no_webp = b"".join(
+        line for line in GITATTRIBUTES.splitlines(True) if b".webp" not in line
+    )
+    repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
+    async with _client(repo, lfs=_lfs(FakeSso(), FakeLfs())) as c:
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+    assert r.status_code == 502
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_the_upload_limits_are_settings():
+    app = FastAPI()
+    app.include_router(
+        contribution_routes(_settings(contributions_max_total_bytes=10), None, None)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
+    assert r.status_code == 400 and "Upload too large" in r.json()["detail"]
