@@ -155,8 +155,8 @@ static binary on `scratch` (`Dockerfile.static`, musl).
 | Image | `docker images` size | Content size | `docker save \| gzip` |
 | --- | --- | --- | --- |
 | Python | 234 MB | 45.6 MB | 45 267 780 bytes |
-| Rust distroless | 66 MB | 13.9 MB | 13 665 797 bytes |
-| Rust static | 18.7 MB | 5.14 MB | 5 125 634 bytes |
+| Rust distroless | 66 MB | 13.9 MB | 13 688 973 bytes |
+| Rust static | 18.8 MB | 5.17 MB | 5 147 846 bytes |
 
 Each cell below is one `POST /contributions` on a new container, with the
 default upload caps: run 1 / run 2. n1 and n10 hold 1 and 10 tests with
@@ -164,14 +164,18 @@ photos (15 MB and 146 MB). The real zip is one real submission
 (135 MB). The three images talked to the same fakes over HTTP. The Python
 image ran `bench/python_server.py`: the production app, with the GitHub
 client and the dataset URL pointed at the fakes. Every run opened one pull
-request on the fake GitHub and sent the same LFS objects: 12 objects
-(16.5 MiB) for n1, 72 objects (60.7 MiB) for n10 and for the real zip.
+request on the fake GitHub. For the three images, the fake LFS server got
+the same number of objects and of bytes: 12 objects (16.5 MiB) for n1, 72
+objects (60.7 MiB) for n10 and for the real zip. The Python runs were made
+before the last two fixes of the Rust service, in the same session.
 
 The memory is read from outside the container. Idle is one second after
 `/healthz` answers. memory.peak of the cgroup also counts the page cache of
-the temporary files, which the kernel can free: at 256m it reaches the limit
-for the three images, and no run was killed. VmHWM is the peak resident
-memory of the server process alone.
+the temporary files, which the kernel can free: at 256m, with n10 and the
+real zip, it reaches the limit for the three images, and no run was killed.
+VmHWM is the peak resident memory of the server process alone. The idle
+memory.current of the Python image is lower than its VmRSS. The cause was
+not measured.
 
 HTTP status, run 1 / run 2:
 
@@ -192,76 +196,76 @@ Idle RSS of the server process (VmRSS, MiB), run 1 / run 2:
 
 | Upload | Form | Limit | Python | Rust distroless | Rust static |
 | --- | --- | --- | --- | --- | --- |
-| n1 | folder | 256m | 70.4 / 70.7 | 7.1 / 7.0 | 5.1 / 5.1 |
-| n1 | folder | 512m | 70.5 / 70.3 | 7.0 / 7.0 | 5.1 / 5.1 |
-| n1 | zip | 256m | 70.6 / 70.6 | 7.0 / 7.0 | 5.1 / 5.1 |
-| n1 | zip | 512m | 70.3 / 70.4 | 7.0 / 7.0 | 5.1 / 5.1 |
-| n10 | folder | 256m | 70.4 / 70.6 | 7.0 / 7.0 | 5.1 / 5.1 |
-| n10 | folder | 512m | 70.6 / 70.3 | 7.1 / 7.0 | 5.1 / 5.1 |
-| n10 | zip | 256m | 70.6 / 70.5 | 7.0 / 7.0 | 5.1 / 5.1 |
-| n10 | zip | 512m | 70.3 / 70.5 | 7.0 / 7.0 | 5.1 / 5.1 |
-| real zip | zip | 256m | 70.6 / 70.3 | 7.0 / 7.0 | 7.1 / 5.1 |
-| real zip | zip | 512m | 70.3 / 70.4 | 7.0 / 7.0 | 5.1 / 5.1 |
+| n1 | folder | 256m | 70.4 / 70.7 | 7.1 / 7.1 | 7.0 / 5.0 |
+| n1 | folder | 512m | 70.5 / 70.3 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n1 | zip | 256m | 70.6 / 70.6 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n1 | zip | 512m | 70.3 / 70.4 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n10 | folder | 256m | 70.4 / 70.6 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n10 | folder | 512m | 70.6 / 70.3 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n10 | zip | 256m | 70.6 / 70.5 | 7.1 / 7.1 | 5.0 / 5.0 |
+| n10 | zip | 512m | 70.3 / 70.5 | 7.1 / 7.1 | 5.0 / 5.0 |
+| real zip | zip | 256m | 70.6 / 70.3 | 7.1 / 7.1 | 5.0 / 5.0 |
+| real zip | zip | 512m | 70.3 / 70.4 | 7.1 / 7.1 | 5.0 / 5.0 |
 
 Idle memory of the cgroup (memory.current, MiB), run 1 / run 2:
 
 | Upload | Form | Limit | Python | Rust distroless | Rust static |
 | --- | --- | --- | --- | --- | --- |
-| n1 | folder | 256m | 56.0 / 51.1 | 3.4 / 2.9 | 1.7 / 2.4 |
-| n1 | folder | 512m | 50.8 / 50.9 | 3.2 / 2.9 | 1.9 / 1.7 |
-| n1 | zip | 256m | 51.1 / 50.5 | 2.7 / 3.2 | 2.4 / 2.1 |
-| n1 | zip | 512m | 50.6 / 50.9 | 3.0 / 2.4 | 2.7 / 2.4 |
-| n10 | folder | 256m | 50.6 / 50.9 | 3.4 / 3.2 | 2.2 / 2.1 |
-| n10 | folder | 512m | 50.8 / 50.4 | 2.9 / 2.7 | 2.1 / 1.9 |
-| n10 | zip | 256m | 50.8 / 50.9 | 3.0 / 3.0 | 2.1 / 2.1 |
-| n10 | zip | 512m | 50.6 / 51.1 | 2.7 / 3.2 | 2.4 / 2.4 |
-| real zip | zip | 256m | 50.9 / 50.9 | 3.2 / 3.0 | 4.4 / 2.4 |
-| real zip | zip | 512m | 51.4 / 51.1 | 3.2 / 2.7 | 2.0 / 2.4 |
+| n1 | folder | 256m | 56.0 / 51.1 | 3.0 / 3.0 | 4.0 / 2.6 |
+| n1 | folder | 512m | 50.8 / 50.9 | 3.2 / 2.6 | 2.1 / 2.4 |
+| n1 | zip | 256m | 51.1 / 50.5 | 3.4 / 3.2 | 2.6 / 2.0 |
+| n1 | zip | 512m | 50.6 / 50.9 | 3.4 / 3.0 | 2.4 / 2.6 |
+| n10 | folder | 256m | 50.6 / 50.9 | 2.9 / 3.2 | 2.4 / 2.2 |
+| n10 | folder | 512m | 50.8 / 50.4 | 3.2 / 2.7 | 1.9 / 2.2 |
+| n10 | zip | 256m | 50.8 / 50.9 | 2.9 / 2.7 | 2.1 / 1.6 |
+| n10 | zip | 512m | 50.6 / 51.1 | 3.0 / 2.9 | 1.9 / 2.6 |
+| real zip | zip | 256m | 50.9 / 50.9 | 3.2 / 3.0 | 1.9 / 1.9 |
+| real zip | zip | 512m | 51.4 / 51.1 | 3.0 / 2.4 | 2.7 / 1.9 |
 
 Peak memory of the cgroup (memory.peak, MiB), run 1 / run 2:
 
 | Upload | Form | Limit | Python | Rust distroless | Rust static |
 | --- | --- | --- | --- | --- | --- |
-| n1 | folder | 256m | 233.6 / 229.1 | 169.0 / 170.5 | 161.0 / 160.9 |
-| n1 | folder | 512m | 229.0 / 229.1 | 171.8 / 171.4 | 161.1 / 161.2 |
-| n1 | zip | 256m | 228.9 / 229.0 | 165.1 / 166.1 | 161.4 / 161.0 |
-| n1 | zip | 512m | 229.0 / 228.8 | 165.5 / 165.9 | 161.3 / 161.0 |
+| n1 | folder | 256m | 233.6 / 229.1 | 171.4 / 172.2 | 163.3 / 161.1 |
+| n1 | folder | 512m | 229.0 / 229.1 | 170.7 / 170.6 | 161.3 / 161.2 |
+| n1 | zip | 256m | 228.9 / 229.0 | 165.6 / 165.6 | 161.2 / 161.2 |
+| n1 | zip | 512m | 229.0 / 228.8 | 165.3 / 165.3 | 160.9 / 160.7 |
 | n10 | folder | 256m | 256.0 / 256.0 | 256.0 / 256.0 | 256.0 / 256.0 |
-| n10 | folder | 512m | 368.8 / 369.1 | 318.1 / 317.2 | 300.4 / 300.4 |
+| n10 | folder | 512m | 368.8 / 369.1 | 319.5 / 317.1 | 300.6 / 300.4 |
 | n10 | zip | 256m | 256.0 / 256.0 | 256.0 / 256.0 | 256.0 / 256.0 |
-| n10 | zip | 512m | 368.4 / 368.8 | 310.2 / 310.0 | 300.9 / 300.9 |
+| n10 | zip | 512m | 368.4 / 368.8 | 310.6 / 310.1 | 301.3 / 301.1 |
 | real zip | zip | 256m | 256.0 / 256.0 | 256.0 / 256.0 | 256.0 / 256.0 |
-| real zip | zip | 512m | 371.6 / 372.0 | 339.8 / 340.4 | 303.9 / 304.2 |
+| real zip | zip | 512m | 371.6 / 372.0 | 340.1 / 339.8 | 304.2 / 305.9 |
 
 Peak RSS of the server process (VmHWM, MiB), run 1 / run 2:
 
 | Upload | Form | Limit | Python | Rust distroless | Rust static |
 | --- | --- | --- | --- | --- | --- |
-| n1 | folder | 256m | 234.5 / 234.7 | 158.0 / 159.2 | 148.4 / 148.2 |
-| n1 | folder | 512m | 234.8 / 234.6 | 160.1 / 160.3 | 148.2 / 148.6 |
-| n1 | zip | 256m | 234.2 / 234.8 | 153.7 / 154.4 | 148.2 / 148.3 |
-| n1 | zip | 512m | 234.7 / 234.5 | 154.2 / 154.4 | 148.2 / 148.3 |
-| n10 | folder | 256m | 237.6 / 238.2 | 165.6 / 165.0 | 150.8 / 151.1 |
-| n10 | folder | 512m | 238.0 / 237.8 | 166.6 / 166.2 | 150.8 / 150.8 |
-| n10 | zip | 256m | 237.6 / 237.7 | 157.2 / 157.3 | 151.0 / 151.0 |
-| n10 | zip | 512m | 237.8 / 237.7 | 159.1 / 158.8 | 151.3 / 151.1 |
-| real zip | zip | 256m | 237.8 / 237.7 | 186.6 / 186.8 | 153.0 / 151.3 |
-| real zip | zip | 512m | 237.3 / 237.8 | 188.0 / 188.5 | 151.2 / 151.1 |
+| n1 | folder | 256m | 234.5 / 234.7 | 159.9 / 160.7 | 150.6 / 148.5 |
+| n1 | folder | 512m | 234.8 / 234.6 | 159.8 / 159.5 | 148.1 / 148.4 |
+| n1 | zip | 256m | 234.2 / 234.8 | 154.3 / 154.4 | 148.3 / 148.2 |
+| n1 | zip | 512m | 234.7 / 234.5 | 154.3 / 154.4 | 148.4 / 147.9 |
+| n10 | folder | 256m | 237.6 / 238.2 | 167.7 / 166.2 | 150.7 / 151.1 |
+| n10 | folder | 512m | 238.0 / 237.8 | 168.5 / 166.4 | 151.4 / 150.6 |
+| n10 | zip | 256m | 237.6 / 237.7 | 157.2 / 157.2 | 151.0 / 151.3 |
+| n10 | zip | 512m | 237.8 / 237.7 | 159.2 / 158.9 | 151.2 / 151.2 |
+| real zip | zip | 256m | 237.8 / 237.7 | 187.3 / 187.2 | 151.2 / 151.3 |
+| real zip | zip | 512m | 237.3 / 237.8 | 188.5 / 188.4 | 151.1 / 153.1 |
 
 Wall time (s), run 1 / run 2:
 
 | Upload | Form | Limit | Python | Rust distroless | Rust static |
 | --- | --- | --- | --- | --- | --- |
-| n1 | folder | 256m | 3.1 / 2.19 | 1.91 / 1.93 | 1.79 / 1.72 |
-| n1 | folder | 512m | 2.21 / 2.44 | 1.94 / 1.7 | 1.88 / 1.88 |
-| n1 | zip | 256m | 2.23 / 2.27 | 1.97 / 1.97 | 1.92 / 1.87 |
-| n1 | zip | 512m | 2.34 / 2.23 | 1.88 / 1.92 | 1.91 / 1.94 |
-| n10 | folder | 256m | 21.65 / 19.2 | 16.56 / 17.04 | 16.15 / 16.58 |
-| n10 | folder | 512m | 17.65 / 17.44 | 17.98 / 17.39 | 17.66 / 16.54 |
-| n10 | zip | 256m | 18.23 / 17.78 | 17.08 / 16.71 | 16.52 / 16.61 |
-| n10 | zip | 512m | 17.66 / 18.27 | 17.33 / 19.26 | 18.96 / 16.94 |
-| real zip | zip | 256m | 18.88 / 19.39 | 17.11 / 19.95 | 17.2 / 17.34 |
-| real zip | zip | 512m | 18.25 / 18.02 | 17.34 / 17.21 | 17.39 / 16.7 |
+| n1 | folder | 256m | 3.1 / 2.19 | 2.08 / 1.76 | 2.0 / 1.77 |
+| n1 | folder | 512m | 2.21 / 2.44 | 1.94 / 1.81 | 1.73 / 1.91 |
+| n1 | zip | 256m | 2.23 / 2.27 | 2.02 / 2.01 | 2.04 / 1.97 |
+| n1 | zip | 512m | 2.34 / 2.23 | 1.81 / 2.08 | 1.98 / 1.77 |
+| n10 | folder | 256m | 21.65 / 19.2 | 18.53 / 17.1 | 16.53 / 16.73 |
+| n10 | folder | 512m | 17.65 / 17.44 | 17.33 / 17.02 | 16.44 / 17.84 |
+| n10 | zip | 256m | 18.23 / 17.78 | 18.34 / 17.85 | 19.16 / 16.69 |
+| n10 | zip | 512m | 17.66 / 18.27 | 18.48 / 18.25 | 17.39 / 17.69 |
+| real zip | zip | 256m | 18.88 / 19.39 | 19.16 / 17.48 | 17.14 / 17.33 |
+| real zip | zip | 512m | 18.25 / 18.02 | 18.06 / 18.4 | 17.59 / 17.41 |
 
 The static image has the lowest process peak in every row. The cause was
 not measured.
@@ -277,5 +281,15 @@ must keep only the coefficients that the scale uses (16 of 64 at 1/2 scale).
 None of the three decoders measured here (`mozjpeg`, `jpeg-decoder`,
 `zune-jpeg`) does this.
 
-Time: the photos take most of the time, in libjpeg-turbo and libwebp (the
-same C libraries as Pillow). Rust is not faster there.
+Time: in a local run of n1, the photos took 1.5 s of the 1.6 s of the
+request, in libjpeg-turbo and libwebp (the C libraries that Pillow uses).
+
+## Same requests to Python and to Rust
+
+23 requests went to the Python image and to each Rust image, with the same
+fakes behind them: the limits, an unknown path, a method that is not
+allowed, empty forms, invalid contributors, unsafe and unexpected files, the
+caps on the files and on the body, a refused and an accepted contribution,
+and the 31st request in one minute. 21 gave the same status and the same
+JSON. The 2 others are in the list of differences: the URL-encoded form, and
+the text for a `contributor` field that is not JSON.
