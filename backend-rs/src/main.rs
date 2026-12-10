@@ -2,6 +2,7 @@
 //! measure memory and time against the Python backend (see README.md).
 //!
 //!     eesd-import PORT
+//!     eesd-import validate FOLDER DATASET.csv [REFERENCES.csv]
 //!
 //! POST /contributions and POST /validate take the request of the site's
 //! Submit page: multipart form fields `name`, `email`, `institution`
@@ -12,6 +13,7 @@ mod github;
 mod lfs;
 mod photos;
 mod upload;
+mod validate;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +68,10 @@ fn env(key: &str) -> String {
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
+    if std::env::args().nth(1).as_deref() == Some("validate") {
+        let args: Vec<String> = args.skip(1).collect();
+        std::process::exit(validate::cli(&args));
+    }
     if let (Some(cmd), Some(photo), Some(width), Some(out)) =
         (args.next(), args.next(), args.next(), args.next())
     {
