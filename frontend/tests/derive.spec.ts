@@ -136,9 +136,24 @@ describe('committed JSON', () => {
     expect(() => convert(dir)).not.toThrow(/\.bib/)
   })
 
-  it('has 237 specimens, 76 fields and 33 references', () => {
-    // N_id 247 to 249 have nothing but their number; Nref 34 and 35 nothing but theirs.
-    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 237 }, (_, i) => i + 1))
+  it('accepts a specimen with an empty Reference, not an unknown one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mmdb-'))
+    cpSync(new URL('../public/data', import.meta.url).pathname, dir, {
+      recursive: true,
+      filter: (src) => !/\.jpe?g$/i.test(src)
+    })
+    const db = join(dir, 'ModernMasonryDatabase_EIA_Database.csv')
+    const csv = readFileSync(db, 'utf8')
+    writeFileSync(db, csv.replace(/^1,Magenes et al\. \(2008\),/m, '1,,'))
+    // The copy has no photos, so convert stops at a photo check, past the references.
+    expect(() => convert(dir)).not.toThrow(/reference/)
+    writeFileSync(db, csv.replace(/^1,Magenes et al\. \(2008\),/m, '1,Nobody (2099),'))
+    expect(() => convert(dir)).toThrow(/specimen 1: unknown reference "Nobody \(2099\)"/)
+  })
+
+  it('has 236 specimens, 76 fields and 33 references', () => {
+    // Nref 34 and 35 have nothing but their number.
+    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 236 }, (_, i) => i + 1))
     expect(fields).toHaveLength(76)
     expect(references).toHaveLength(33)
     expect(references.find((r) => r.nref === 31)?.citation).toBeNull()

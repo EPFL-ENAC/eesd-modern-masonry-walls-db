@@ -1,4 +1,12 @@
-import { DATABASE_CSV, byId, databaseCsv, databaseTable, fetchFile } from '../api/dataset.ts'
+import {
+  DATABASE_CSV,
+  REFERENCES_CSV,
+  byId,
+  databaseCsv,
+  databaseTable,
+  fetchFile
+} from '../api/dataset.ts'
+import { parseCsv } from './csv.ts'
 import { BOM, toCsv } from './csv.ts'
 import type { Row } from './derive.ts'
 
@@ -50,7 +58,8 @@ const EXAMPLE = 227 // N_id of SW0.1: it has every response file
 /**
  * The starter kit: the submission folder as it should be, keyed by specimen name
  * (the curator renames to N_id on merge): the template with one example row, the
- * example's curves in their folders, and a README.
+ * example's curves in their folders, the References CSV with its header only
+ * (one row per new reference, optional), and a README.
  */
 export async function saveStarterKit(readme: string) {
   const all = await databaseTable()
@@ -67,10 +76,12 @@ export async function saveStarterKit(readme: string) {
         await fetchFile(p)
       ])
   )
+  const [refHeader] = parseCsv(await (await fetchFile(REFERENCES_CSV)).text())
   const root = 'masonry_walls/'
   saveBlob(
     await zip([
       [root + DATABASE_CSV, BOM + toCsv([...all.slice(0, 4), example])],
+      [root + REFERENCES_CSV, BOM + toCsv([refHeader!])],
       ...curves.map(([p, b]): [string, Blob] => [root + p, b]),
       [root + 'README.txt', readme]
     ]),

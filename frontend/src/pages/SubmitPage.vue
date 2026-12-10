@@ -306,16 +306,23 @@ const { t } = useI18n()
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
 // Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
+// Reference may stay empty: the curator completes it.
 const CURATOR = ['N_id']
 const REQUIRED = new Set(
   fields
-    .filter((f) => !CURATOR.includes(f.key) && rows.every((r) => r.values[f.key] != null))
+    .filter(
+      (f) =>
+        !CURATOR.includes(f.key) &&
+        f.key !== 'Reference' &&
+        rows.every((r) => r.values[f.key] != null)
+    )
     .map((f) => f.key)
 )
 const CURVE = 'drift [%], horizontal_force [kN]'
 // The submission folder mirrors the dataset, keyed by specimen name.
 const TREE = [
   { key: 'table', path: 'ModernMasonryDatabase_EIA_Database.csv', required: true },
+  { key: 'references', path: '01_references/ModernMasonryDatabase_EIA_References.csv' },
   { key: 'fd', path: '02_fd_curve/fd_curve_<specimen>.csv', columns: CURVE },
   {
     key: 'envelope',

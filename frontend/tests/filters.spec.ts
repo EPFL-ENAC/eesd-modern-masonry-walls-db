@@ -50,13 +50,13 @@ describe('filters', () => {
     expect(bed.reduce((s, [, n]) => s + n, 0)).toBe(111)
   })
 
-  it('finds the 17 specimens with curves', () => {
+  it('finds the 16 specimens with curves', () => {
     expect(facet(rows, parseFilters({}), 'has')).toEqual([
-      ['fd', 17],
-      ['envelope', 17],
-      ['bilinear', 17],
-      ['cracks', 17],
-      ['photos', 17]
+      ['fd', 16],
+      ['envelope', 16],
+      ['bilinear', 16],
+      ['cracks', 16],
+      ['photos', 16]
     ])
   })
 
