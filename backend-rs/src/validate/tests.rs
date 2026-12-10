@@ -639,13 +639,12 @@ fn bad_photo() {
 
 #[test]
 fn pointer_sizes() {
-    assert_eq!(pointer_size(&lfs_pointer(12)), Some(12));
-    assert_eq!(pointer_size(b"size x\rsize 7\x0csize 8"), Some(7));
-    assert_eq!(pointer_size(b"size \nsize 1 \n size 2\n"), None);
-    assert_eq!(
-        pointer_size(b"size 99999999999999999999999"),
-        Some(u64::MAX)
-    );
+    assert_eq!(pointer_size(&lfs_pointer(12)), Ok(Some(12)));
+    assert_eq!(pointer_size(b"size x\rsize 7\x0csize 8"), Ok(Some(7)));
+    assert_eq!(pointer_size(b"size \nsize 1 \n size 2\n"), Ok(None));
+    let nines = |n: usize| format!("size {}", "9".repeat(n)).into_bytes();
+    assert_eq!(pointer_size(&nines(4300)), Ok(Some(u64::MAX)));
+    assert!(pointer_size(&nines(4301)).is_err());
 }
 
 /// Python counts the reads of each file. Here: the check does not open the

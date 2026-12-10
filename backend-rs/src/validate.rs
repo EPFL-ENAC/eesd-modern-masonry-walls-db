@@ -7,7 +7,8 @@
 //! are numbers, and `\x1c` to `\x1f` are white space.
 //!
 //! Where Python raises an exception (a lone carriage return in a CSV, a CSV
-//! field over 131072 characters, a reference dataset without its columns),
+//! field over 131072 characters, a Git LFS pointer with a size over 4300
+//! digits, a reference dataset without its columns),
 //! `check_submission` returns `Err`.
 //!
 //! Columns are identified by index, never by name: the Pavia [VI] and EPFL
@@ -733,18 +734,19 @@ fn photo_name<'a>(
 }
 
 /// The size that a Git LFS pointer gives, if `data` is one with a size line.
-fn pointer_size(data: &[u8]) -> Option<u64> {
+fn pointer_size(data: &[u8]) -> Result<Option<u64>, String> {
     // Python decodes as ASCII, then `str.splitlines` splits at these bytes.
-    data.split(|b| matches!(b, b'\n' | b'\r' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e))
+    let digits = data
+        .split(|b| matches!(b, b'\n' | b'\r' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e))
         .filter_map(|line| line.strip_prefix(b"size "))
-        .find(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))
+        .find(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit));
+    match digits {
+        // `int()` of Python raises over 4300 digits.
+        Some(d) if d.len() > 4300 => Err("a Git LFS pointer has a size over 4300 digits".into()),
         // A number too large for u64 is larger than any limit.
-        .map(|digits| {
-            std::str::from_utf8(digits)
-                .ok()
-                .and_then(|d| d.parse().ok())
-                .unwrap_or(u64::MAX)
-        })
+        Some(d) => Ok(Some(String::from_utf8_lossy(d).parse().unwrap_or(u64::MAX))),
+        None => Ok(None),
+    }
 }
 
 /// Photo names, types and sizes, and the crack photo of a crack method.
@@ -783,7 +785,7 @@ fn check_photos(
         let pointer = head == LFS_POINTER;
         if pointer {
             file.read_to_end(&mut head).map_err(failed)?;
-            size = pointer_size(&head).unwrap_or(head.len() as u64);
+            size = pointer_size(&head)?.unwrap_or(head.len() as u64);
         }
         let ext = p.rsplit_once('.').map_or("", |x| x.1).to_lowercase();
         if size > MAX_PHOTO_BYTES {
