@@ -179,8 +179,15 @@
               class="epfl-btn epfl-btn-primary epfl-btn-sm"
               :disabled="!canSubmit"
             >
-              <q-icon :name="matSend" />{{ sending ? t('submit.sending') : t('submit.submit') }}
+              <q-spinner v-if="sending" size="1em" />
+              <q-icon v-else :name="matSend" />{{
+                sending ? t('submit.sending') : t('submit.submit')
+              }}
             </button>
+          </div>
+          <div v-if="sending" class="submit-progress" role="status" aria-live="polite">
+            <q-linear-progress indeterminate color="primary" />
+            <p>{{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}</p>
           </div>
           <p v-if="receipt" class="epfl-alert epfl-alert-success" role="status">
             {{ t('submit.receipt', { id: receipt.id }) }}
@@ -366,6 +373,8 @@ const picked = ref<Picked>({ files: [], skipped: [] })
 const check = ref<{ files: PickedFile[]; valid: boolean; issues: Issue[] } | null>(null)
 const checking = ref(false)
 const sending = ref(false)
+// Seconds since Submit: a large upload takes a while, and a counter shows that it moves.
+const elapsed = ref(0)
 const receipt = ref<{ id: string; url: string } | null>(null)
 const who = reactive<Contributor>({ name: '', email: '', institution: '', orcid: '', note: '' })
 
@@ -426,7 +435,9 @@ async function send() {
   const files = picked.value.files
   sending.value = true
   error.value = ''
-  const r = await submit(files, who)
+  elapsed.value = 0
+  const timer = setInterval(() => elapsed.value++, 1000)
+  const r = await submit(files, who).finally(() => clearInterval(timer))
   sending.value = false
   if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
   else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
@@ -435,6 +446,17 @@ async function send() {
 </script>
 
 <style scoped lang="scss">
+.submit-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+
+  p {
+    margin: 0;
+  }
+}
+
 .submit-band {
   border-bottom: var(--border-w) solid var(--fg);
 }
