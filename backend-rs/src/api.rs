@@ -385,8 +385,13 @@ async fn check(app: &App, bundle: &Bundle) -> Result<Vec<Issue>, Error> {
     Ok(tokio::task::spawn_blocking(run).await??)
 }
 
-fn request_dir() -> std::io::Result<tempfile::TempDir> {
-    tempfile::Builder::new().prefix("contrib-").tempdir()
+/// The folder of one request, removed when the request ends.
+fn request_dir() -> Result<tempfile::TempDir, Response> {
+    let dir = tempfile::Builder::new().prefix("contrib-").tempdir();
+    dir.map_err(|e| {
+        eprintln!("no temporary folder: {e}");
+        detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    })
 }
 
 async fn validate(
@@ -398,7 +403,10 @@ async fn validate(
     if let Some(r) = limited(&app, &client_key(&headers, peer.0)) {
         return r;
     }
-    let dir = request_dir().expect("TMPDIR");
+    let dir = match request_dir() {
+        Ok(dir) => dir,
+        Err(r) => return r,
+    };
     let read = match spool(&app, form, dir.path()).await {
         Ok(form) => intake(&app, form, dir.path()).await,
         Err(r) => Err(r),
@@ -441,7 +449,10 @@ async fn contribute(
     if app.attempts.full(&key, false) {
         return too_many();
     }
-    let dir = request_dir().expect("TMPDIR");
+    let dir = match request_dir() {
+        Ok(dir) => dir,
+        Err(r) => return r,
+    };
     let mut form = match spool(&app, form, dir.path()).await {
         Ok(form) => form,
         Err(r) => return r,
