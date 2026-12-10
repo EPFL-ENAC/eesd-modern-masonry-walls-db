@@ -6,10 +6,9 @@ COPY Cargo.toml Cargo.lock gitattributes ./
 COPY src src
 RUN cargo build --release --locked
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+# Distroless: glibc and CA certificates only. No shell, no package manager.
+FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /src/target/release/eesd-import /usr/local/bin/eesd-import
-WORKDIR /app
-USER nobody
+WORKDIR /tmp
 EXPOSE 8000
 CMD ["eesd-import", "8000"]
