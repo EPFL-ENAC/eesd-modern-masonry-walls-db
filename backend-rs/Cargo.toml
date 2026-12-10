@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 axum = { version = "0.8.9", features = ["multipart"] }
+base64 = "0.23.1"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 fastrand = "2.5.0"
 flate2 = "1.1.11"

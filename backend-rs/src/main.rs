@@ -8,6 +8,7 @@
 //! (`orcid`, `note` optional) and `files` parts (one per file, or one
 //! archive). The commit step writes the files and pointers to COMMIT_DIR.
 
+mod github;
 mod lfs;
 mod photos;
 mod upload;
