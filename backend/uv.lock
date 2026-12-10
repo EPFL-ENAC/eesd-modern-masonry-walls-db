@@ -189,7 +189,7 @@ wheels = [
 [[package]]
 name = "enacit4r-contrib"
 version = "0.8.0"
-source = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib?rev=9536163d581b6e7ec6028016c9dcfcf881498ddc#9536163d581b6e7ec6028016c9dcfcf881498ddc" }
+source = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib?tag=0.8.0#8baaa26c112fd6e98fbe13a48bc1f7e63d7e2ac8" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
@@ -412,7 +412,7 @@ wheels = [
 [[package]]
 name = "mmw-data"
 version = "0.4.0"
-source = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data?subdirectory=tools&rev=89b83b05433c62f7529546f5b1c9926b06adc9c5#89b83b05433c62f7529546f5b1c9926b06adc9c5" }
+source = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data?subdirectory=tools&tag=tools-0.4.0#366f35dfc327e5dfb35939cddf8c54b9548aaf85" }
 dependencies = [
     { name = "enacit4r-contrib" },
 ]
@@ -444,10 +444,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "dynaconf", specifier = ">=3.1.7,<4" },
-    { name = "enacit4r-contrib", extras = ["github"], git = "https://github.com/EPFL-ENAC/enacit4r-contrib?rev=9536163d581b6e7ec6028016c9dcfcf881498ddc" },
+    { name = "enacit4r-contrib", extras = ["github"], git = "https://github.com/EPFL-ENAC/enacit4r-contrib?tag=0.8.0" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "httpx", specifier = ">=0.29.0,<1" },
-    { name = "mmw-data", git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data?subdirectory=tools&rev=89b83b05433c62f7529546f5b1c9926b06adc9c5" },
+    { name = "mmw-data", git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data?subdirectory=tools&tag=tools-0.4.0" },
     { name = "pillow", specifier = ">=13,<14" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "uvicorn", specifier = ">=0.30,<1" },
