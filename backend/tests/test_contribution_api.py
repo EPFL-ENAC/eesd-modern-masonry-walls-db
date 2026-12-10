@@ -342,6 +342,22 @@ async def test_an_untracked_photo_stops_the_submission():
     assert repo.commits == [] and server.objects == {}
 
 
+def test_web_version_decodes_a_large_jpeg_at_a_reduced_size(monkeypatch):
+    from modernmasonrydatabase import contribution_api
+
+    sizes = []
+    transpose = contribution_api.ImageOps.exif_transpose
+
+    def spy(image):
+        sizes.append(image.size)
+        return transpose(image)
+
+    monkeypatch.setattr(contribution_api.ImageOps, "exif_transpose", spy)
+    out = Image.open(io.BytesIO(web_version(_jpeg(4000, 3000), 512)))
+    assert sizes == [(1000, 750)]  # 1/4: 1/8 would give 375 < 512
+    assert out.size == (512, 384)
+
+
 def test_web_version_is_upright_and_never_larger():
     # EXIF orientation 6: the camera held the photo turned by 90 degrees.
     big = Image.open(io.BytesIO(web_version(_jpeg(3000, 1000, orientation=6), 1920)))

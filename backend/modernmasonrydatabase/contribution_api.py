@@ -205,6 +205,10 @@ def web_version(data: bytes, width: int) -> bytes:
     """The photo as WebP, `width` px wide at most and upright, like
     frontend/scripts/optimize-images.ts makes it."""
     with Image.open(io.BytesIO(data)) as image:
+        # A JPEG decodes at 1/2, 1/4 or 1/8 of its size when both sides stay
+        # at least `width`: a 34 Mpx photo then needs 25 MB, not 100 MB. Both
+        # sides, because the EXIF rotation can turn the height into the width.
+        image.draft(None, (width, width))
         im = ImageOps.exif_transpose(image)
         if im.width > width:
             height = max(1, round(im.height * width / im.width))

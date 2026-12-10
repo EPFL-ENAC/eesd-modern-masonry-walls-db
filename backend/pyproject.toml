@@ -27,7 +27,7 @@ dev = [
 
 [tool.uv.sources]
 enacit4r-contrib = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib", tag = "0.7.0" }
-mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", rev = "2a1ead7b35fd6b924aead1eb791b4dea72e867e6", subdirectory = "tools" }
+mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", rev = "1eedb7c1581dedca06de5974e8dccc177f80c877", subdirectory = "tools" }
 
 [build-system]
 requires = ["hatchling"]
