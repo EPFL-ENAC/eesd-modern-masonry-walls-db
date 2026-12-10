@@ -49,14 +49,15 @@ const EXAMPLE = 227 // N_id of SW0.1: it has every response file
 
 /**
  * The starter kit: the submission folder as it should be, keyed by specimen name
- * (the curator renames to N on merge): the template with one example row, the
+ * (the curator renames to N_id on merge): the template with one example row, the
  * example's curves in their folders, and a README.
  */
 export async function saveStarterKit(readme: string) {
   const all = await databaseTable()
-  // N and N_id are the curator's: the example leaves both blank.
+  // N_id is the curator's: the example leaves it blank.
   const id = all[3]!.indexOf('N_id')
-  const example = ['', '', ...all.find((r) => r[id] === String(EXAMPLE))!.slice(2)]
+  const example = [...all.find((r) => r[id] === String(EXAMPLE))!]
+  example[id] = ''
   const r = byId.get(EXAMPLE)!
   const curves = await Promise.all(
     r.files

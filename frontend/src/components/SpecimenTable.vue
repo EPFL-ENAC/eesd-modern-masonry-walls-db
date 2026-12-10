@@ -119,7 +119,7 @@ const SHORT = tm('fieldShort') as Record<string, string>
 const short = (f: Field) => (SHORT[f.key] ? rt(SHORT[f.key]) : undefined)
 
 // N° and Specimen first (sticky), then the visible fields in database order.
-const STICKY = ['N', 'Specimen name']
+const STICKY = ['N_id', 'Specimen name']
 const columns = computed(() => [
   ...STICKY.map((name) => fields.find((f) => f.key === name)!),
   ...fields.filter((f) => !STICKY.includes(f.key) && props.visible.includes(f.key))
@@ -141,7 +141,7 @@ const cellClass = (f: Field, i: number) => ({
 })
 
 const sort = computed(() => {
-  const s = typeof route.query.sort === 'string' ? route.query.sort : 'N'
+  const s = typeof route.query.sort === 'string' ? route.query.sort : 'N_id'
   return s.startsWith('-') ? { key: s.slice(1), desc: true } : { key: s, desc: false }
 })
 const sorted = computed(() => {
@@ -157,7 +157,7 @@ const sorted = computed(() => {
 })
 function sortBy(key: string) {
   const next = sort.value.key === key && !sort.value.desc ? `-${key}` : key
-  setQuery({ sort: next === 'N' ? undefined : next, page: undefined })
+  setQuery({ sort: next === 'N_id' ? undefined : next, page: undefined })
 }
 
 const pages = computed(() => Math.max(1, Math.ceil(props.rows.length / PAGE_SIZE)))

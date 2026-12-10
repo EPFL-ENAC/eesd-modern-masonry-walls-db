@@ -305,8 +305,8 @@ const { t } = useI18n()
 // Open question 2: submissions become review requests on this repository.
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
-// Required: the columns every specimen in the database fills (open question 2); N and N_id are the curator's.
-const CURATOR = ['N', 'N_id']
+// Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
+const CURATOR = ['N_id']
 const REQUIRED = new Set(
   fields
     .filter((f) => !CURATOR.includes(f.key) && rows.every((r) => r.values[f.key] != null))

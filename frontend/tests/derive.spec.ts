@@ -129,18 +129,18 @@ describe('committed JSON', () => {
     )
     const db = join(dir, 'ModernMasonryDatabase_EIA_Database.csv')
     const csv = readFileSync(db, 'utf8')
-    writeFileSync(db, csv.replace(/^1,1,/m, '1,,'))
-    expect(() => convert(dir)).toThrow(/row N = 1 has N_id = null/)
+    writeFileSync(db, csv.replace(/^1,Magenes/m, ',Magenes'))
+    expect(() => convert(dir)).toThrow(/specimen CS01 has N_id = null/)
     writeFileSync(db, csv)
     // The copy has no photos, so convert stops at the photo check, past the .bib.
     expect(() => convert(dir)).not.toThrow(/\.bib/)
   })
 
-  it('has 236 specimens, 72 fields and 31 references', () => {
-    // N 237 has nothing but its number; Nref 32 and 33 nothing but theirs.
-    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 236 }, (_, i) => i + 1))
-    expect(fields).toHaveLength(72)
-    expect(references).toHaveLength(31)
+  it('has 237 specimens, 76 fields and 33 references', () => {
+    // N_id 247 to 249 have nothing but their number; Nref 34 and 35 nothing but theirs.
+    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 237 }, (_, i) => i + 1))
+    expect(fields).toHaveLength(76)
+    expect(references).toHaveLength(33)
     expect(references.find((r) => r.nref === 31)?.citation).toBeNull()
   })
 

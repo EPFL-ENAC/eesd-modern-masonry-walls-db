@@ -58,7 +58,7 @@ const categories = computed(() =>
 )
 
 // The table's sticky pair: always shown.
-const LOCKED = ['N', 'Specimen name']
+const LOCKED = ['N_id', 'Specimen name']
 
 function toggle(of: Field[], show: boolean) {
   const names = of.map((f) => f.key).filter((n) => !LOCKED.includes(n))

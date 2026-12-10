@@ -4,7 +4,7 @@
 export type Values = Record<string, string | null>
 
 export interface Specimen {
-  /** N_id: names the files and the ?specimen= link, and never changes (#40). The N column only counts rows. */
+  /** N_id: names the files and the ?specimen= link, and never changes (#40). */
   id: number
   values: Values
   /** Dataset paths present for this specimen, e.g. '02_fd_curve/fd_curve_0227.csv'. */
@@ -12,7 +12,7 @@ export interface Specimen {
 }
 
 export interface Field {
-  /** Position in the Database CSV, 1–70. */
+  /** Position in the Database CSV, 1–76. */
   n: number
   /** Key in Values: the name, or for a name an earlier category already uses, 'name [VII]'. */
   key: string

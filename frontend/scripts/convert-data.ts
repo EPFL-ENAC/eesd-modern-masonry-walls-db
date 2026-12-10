@@ -240,19 +240,19 @@ export function convert(dir: string): Dataset {
   const references = readReferences(dir)
   const refIds = new Set(references.map((r) => r.id))
 
-  // A row with nothing but its N (and N_id) is a placeholder (N 237 in the 22/10/2026 delivery).
-  const rows = db.slice(4).filter((r) => r.slice(2).some((c) => c !== ''))
+  // A row with nothing but its N_id is a placeholder (247 to 249 in the 03/12/2026 delivery).
+  const rows = db.slice(4).filter((r) => r.slice(1).some((c) => c !== ''))
   // Without a "Decimals" cell, a column with at least one decimal number shows 3 decimals
-  // on every value (1 → 1.000, 2.5 → 2.500). A column of whole numbers (N, Year) stays as it is.
+  // on every value (1 → 1.000, 2.5 → 2.500). A column of whole numbers (N_id, Year) stays as it is.
   fields.forEach((f, i) => {
     const decimal = (c = '') => c.trim() !== '' && !Number.isInteger(Number(c)) && !isNaN(Number(c))
     if (f.decimals === undefined && rows.some((r) => decimal(r[i]))) f.decimals = 3
   })
   const specimens: Specimen[] = rows.map((r) => {
     const values = Object.fromEntries(fields.map((f, i) => [f.key, nullable(r[i])]))
-    // N_id, not N: it names the files and never changes once delivered (#40).
+    // N_id names the files and never changes once delivered (#40).
     const id = values.N_id == null ? NaN : Number(values.N_id) // Number('') is 0
-    if (!Number.isInteger(id)) fail(`row N = ${values.N} has N_id = ${values.N_id}`)
+    if (!Number.isInteger(id)) fail(`specimen ${values['Specimen name']} has N_id = ${values.N_id}`)
     if (!refIds.has(values.Reference!))
       fail(`specimen ${id}: unknown reference "${values.Reference}"`)
     return { id, values, files: [] }
