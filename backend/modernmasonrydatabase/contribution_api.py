@@ -24,9 +24,8 @@ import httpx
 from enacit4r_contrib.api import contribution_router, default_client_key
 from enacit4r_contrib.bundle import MAX_TOTAL_BYTES, FileBundle
 from enacit4r_contrib.github import GitHubRepo
-from enacit4r_contrib.issues import Issue
 from enacit4r_contrib.lfs import LfsStore, client_credentials, patterns, tracked
-from enacit4r_contrib.pipeline import Bundle, Pipeline, Validator
+from enacit4r_contrib.pipeline import Pipeline
 from enacit4r_contrib.repo import Repo
 from enacit4r_contrib.sinks import GitHubPRSink
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -246,24 +245,6 @@ def with_web_versions(bundle: FileBundle) -> FileBundle:
     return out
 
 
-class _PhotosOutOfItems(FileBundle):
-    """mmw_data checks the curve CSVs with `sorted(bundle.items())`, which
-    reads every file at once. Its items() leaves out the photos; the photo
-    check reads each one with `bundle[path]`, one at a time."""
-
-    def items(self):
-        return [(p, self[p]) for p in self if not is_photo(p)]
-
-
-def low_memory(validate: Validator) -> Validator:
-    async def check(bundle: Bundle) -> list[Issue]:
-        if isinstance(bundle, FileBundle):
-            bundle = _PhotosOutOfItems(bundle.dir, bundle.files)
-        return await validate(bundle)
-
-    return check
-
-
 class PhotoSink:
     """Adds the web versions of the photos, then submits with `sink`, whose
     LfsStore uploads them. The LFS patterns come from .gitattributes on the
@@ -308,7 +289,7 @@ def contribution_routes(
         repo, base=settings.contributions_base, reviewers=reviewers, lfs=lfs
     )
     pipeline = Pipeline(
-        low_memory(make_validator(cached(load), cached(refs))),
+        make_validator(cached(load), cached(refs)),
         sink if lfs is None else PhotoSink(sink),
         max_open=settings.contributions_max_open,
     )
@@ -322,6 +303,7 @@ def contribution_routes(
         contribution_router(
             pipeline,
             enabled=repo is not None,
+            max_files=settings.contributions_max_files,
             max_file_bytes=settings.contributions_max_file_bytes,
             max_total_bytes=settings.contributions_max_total_bytes,
             **files,
