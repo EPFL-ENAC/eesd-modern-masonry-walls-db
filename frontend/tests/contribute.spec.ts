@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { filesFromInput, groupIssues, submit, type Issue } from '../src/api/contribute.ts'
+import { filesFromInput, groupIssues, submit, validate, type Issue } from '../src/api/contribute.ts'
 
 const file = (name: string, relative = '') =>
   Object.defineProperty(new File(['x'], name), 'webkitRelativePath', { value: relative })
@@ -79,8 +79,28 @@ describe('submit', () => {
     })
   })
 
-  it.each([429, 503])('maps %i to an error with the detail', async (status) => {
-    reply(status, { detail: 'later' })
-    expect(await submit([], who)).toEqual({ kind: 'error', status, message: 'later' })
+  it('maps 429 to an error with the detail', async () => {
+    reply(429, { detail: 'later' })
+    expect(await submit([], who)).toEqual({ kind: 'error', status: 429, message: 'later' })
+  })
+})
+
+describe('server failures', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const who = { name: 'A', email: 'a@example.org', institution: 'X', orcid: '', note: '' }
+  const answer = (status: number, text: string) => vi.fn(async () => new Response(text, { status }))
+  const cases = {
+    'a network error': vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    'a 502 with an HTML body': answer(502, '<html><body>Bad Gateway</body></html>'),
+    'a 500 with a JSON detail': answer(500, JSON.stringify({ detail: 'boom' })),
+    'a 503 with a JSON detail': answer(503, JSON.stringify({ detail: 'later' })),
+    'a 200 with a body that is not JSON': answer(200, 'OK'),
+    'a 201 with a body that is not JSON': answer(201, '')
+  }
+
+  it.each(Object.entries(cases))('maps %s to a server failure', async (_, fetch) => {
+    vi.stubGlobal('fetch', fetch)
+    expect(await validate([])).toEqual({ kind: 'server' })
+    expect(await submit([], who)).toEqual({ kind: 'server' })
   })
 })

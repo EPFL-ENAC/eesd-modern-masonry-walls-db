@@ -3,12 +3,15 @@ import csv
 import hashlib
 import io
 import json
-from collections import deque
+import tempfile
+from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import parse_qsl
 
 import httpx
 import httpx2
+import pytest
+from enacit4r_contrib.bundle import FileBundle
 from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
 from fastapi import FastAPI
@@ -366,3 +369,69 @@ def test_web_version_is_upright_and_never_larger():
     assert big.size == (512, 171)
     small = Image.open(io.BytesIO(web_version(_png(), 512)))
     assert small.size == (40, 20) and small.mode == "RGBA"
+
+
+def test_web_version_reads_a_photo_file(tmp_path):
+    jpeg = _jpeg(3000, 1000, orientation=6)
+    (tmp_path / "photo").write_bytes(jpeg)
+    assert web_version(tmp_path / "photo", 512) == web_version(jpeg, 512)
+
+
+async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
+    # The request writes its files to TMPDIR, then removes them.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    reads = []
+    read = FileBundle.__getitem__
+
+    def spy(bundle, path):
+        reads.append(path)
+        return read(bundle, path)
+
+    def all_at_once(bundle):
+        raise AssertionError("items() and values() read every file at once")
+
+    monkeypatch.setattr(FileBundle, "__getitem__", spy)
+    monkeypatch.setattr(FileBundle, "items", all_at_once)
+    monkeypatch.setattr(FileBundle, "values", all_at_once)
+    sso, server = FakeSso(), FakeLfs()
+    repo = FakeRepo(branches={"dev": {".gitattributes": GITATTRIBUTES}})
+    bad = _photo_kit() | {f"07_fig_setup/fig_setup_{NAME}.JPG": b"not a photo"}
+    async with _client(repo, lfs=_lfs(sso, server)) as c:
+        r = await c.post("/validate", files=_files(bad))
+        # The photo check still reads each photo.
+        assert {"message": "not a JPG image"}.items() <= r.json()["issues"][0].items()
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        assert r.status_code == 201, r.text
+    # The checker read each photo once, on its own, in both requests.
+    photos = Counter(p for p in reads if "fig_" in p)
+    assert len(photos) == 2 and set(photos.values()) == {2}
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    no_webp = b"".join(
+        line for line in GITATTRIBUTES.splitlines(True) if b".webp" not in line
+    )
+    repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
+    async with _client(repo, lfs=_lfs(FakeSso(), FakeLfs())) as c:
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+    assert r.status_code == 502
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "limit, message",
+    [
+        ({"contributions_max_total_bytes": 10}, "Upload too large"),
+        ({"contributions_max_files": 0}, "Too many files"),
+    ],
+)
+async def test_the_upload_limits_are_settings(limit, message):
+    app = FastAPI()
+    app.include_router(contribution_routes(_settings(**limit), None, None))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
+    assert r.status_code == 400 and message in r.json()["detail"]

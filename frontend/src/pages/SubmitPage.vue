@@ -182,6 +182,7 @@
               <q-icon :name="matSend" />{{ sending ? t('submit.sending') : t('submit.submit') }}
             </button>
           </div>
+          <p v-if="failure" class="epfl-alert epfl-alert-danger" role="alert">{{ failure }}</p>
           <p v-if="receipt" class="epfl-alert epfl-alert-success" role="status">
             {{ t('submit.receipt', { id: receipt.id }) }}
             <a :href="receipt.url" target="_blank" rel="noopener">{{ t('submit.reviewLink') }}</a>
@@ -305,6 +306,7 @@ const { t } = useI18n()
 // Open question 2: submissions become review requests on this repository.
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
+const CONTACT = 'enacit4research@epfl.ch'
 // Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
 // Reference may stay empty: the curator completes it.
 const CURATOR = ['N_id']
@@ -373,6 +375,8 @@ const picked = ref<Picked>({ files: [], skipped: [] })
 const check = ref<{ files: PickedFile[]; valid: boolean; issues: Issue[] } | null>(null)
 const checking = ref(false)
 const sending = ref(false)
+// A failed check or submission, shown beside the buttons.
+const failure = ref('')
 const receipt = ref<{ id: string; url: string } | null>(null)
 const who = reactive<Contributor>({ name: '', email: '', institution: '', orcid: '', note: '' })
 
@@ -392,13 +396,17 @@ const canSubmit = computed(
     [who.name, who.email, who.institution].every((v) => v.trim())
 )
 
-const failed = (f: Failure) => f.message || t('submit.failed', { status: f.status })
+const failed = (f: Failure) =>
+  f.kind === 'server'
+    ? t('submit.serverError', { email: CONTACT })
+    : f.message || t('submit.failed', { status: f.status })
 
 function use(p: Picked) {
   picked.value = p
   check.value = null
   receipt.value = null
   error.value = ''
+  failure.value = ''
   if (p.files.length) void runCheck()
 }
 
@@ -420,24 +428,30 @@ function clear() {
 async function runCheck() {
   const files = picked.value.files
   checking.value = true
-  error.value = ''
-  const r = await validate(files)
-  checking.value = false
-  if (files !== picked.value.files) return // the files changed while checking
-  if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
-  else error.value = failed(r)
+  failure.value = ''
+  try {
+    const r = await validate(files)
+    if (files !== picked.value.files) return // the files changed while checking
+    if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    checking.value = false
+  }
 }
 
 async function send() {
   if (!canSubmit.value) return
   const files = picked.value.files
   sending.value = true
-  error.value = ''
-  const r = await submit(files, who)
-  sending.value = false
-  if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
-  else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
-  else error.value = failed(r)
+  failure.value = ''
+  try {
+    const r = await submit(files, who)
+    if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
+    else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    sending.value = false
+  }
 }
 </script>
 

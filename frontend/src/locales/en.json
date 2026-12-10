@@ -586,7 +586,8 @@
     },
     "receipt": "Submission {id} received.",
     "reviewLink": "See the review request",
-    "failed": "The server did not answer as expected (status {status}). Try again later."
+    "failed": "The server did not answer as expected (status {status}). Try again later.",
+    "serverError": "The server could not process your submission. Nothing was submitted. Please contact {email}."
   },
   "units": {
     "plusMinus": "(+ / −)",
