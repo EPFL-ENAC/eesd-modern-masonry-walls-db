@@ -6,20 +6,26 @@ contributions base branch of the data repository. The validator (`mmw_data`)
 compares it with the dataset on that branch. When the LFS client credentials
 are set, the upload takes photos: each photo and its WebP web versions go to
 the Git LFS server, and the pull request holds their pointer files.
+
+The files of a request stay on disk (in TMPDIR) and are read one at a time,
+so the memory of a request does not grow with the size of the upload.
 """
 
 import asyncio
 import io
 import logging
+import posixpath
 import time
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import httpx
 from enacit4r_contrib.api import contribution_router, default_client_key
+from enacit4r_contrib.bundle import MAX_TOTAL_BYTES, FileBundle
 from enacit4r_contrib.github import GitHubRepo
 from enacit4r_contrib.lfs import LfsStore, client_credentials, patterns, tracked
-from enacit4r_contrib.pipeline import Bundle, Pipeline
+from enacit4r_contrib.pipeline import Pipeline
 from enacit4r_contrib.repo import Repo
 from enacit4r_contrib.sinks import GitHubPRSink
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -29,6 +35,7 @@ from mmw_data.validate import (
     ALLOW_PHOTOS,
     PHOTO_FOLDERS,
     PHOTO_TYPES,
+    REFERENCES_CSV,
     SKIP,
     WEB_WIDTHS,
     make_validator,
@@ -40,8 +47,8 @@ log = logging.getLogger(__name__)
 
 DATASET_TTL = 600.0  # seconds
 RATE_LIMIT = (30, 60)  # requests, seconds: per client, /validate and /contributions
-# The library's cap on the files of one upload (200 MiB), plus the multipart framing.
-MAX_BODY_BYTES = 201 * 2**20
+# The library's cap on the files of one upload (2 GiB), plus the multipart framing.
+MAX_BODY_BYTES = MAX_TOTAL_BYTES + 2**20
 
 
 class BodyLimit:
@@ -113,10 +120,15 @@ def request_limits(
     return check
 
 
-def dataset_url(settings) -> str:
+def dataset_url(settings, path: str | None = None) -> str:
+    """The raw URL of the Database CSV, or of `path` beside it."""
+    if path is None:
+        path = settings.dataset_path
+    else:
+        path = posixpath.join(posixpath.dirname(settings.dataset_path), path)
     return (
         f"https://raw.githubusercontent.com/{settings.contributions_repo}/"
-        f"{settings.contributions_base}/{settings.dataset_path}"
+        f"{settings.contributions_base}/{path}"
     )
 
 
@@ -194,10 +206,14 @@ def lfs_store(settings, client=None, token_client=None) -> LfsStore | None:
 WEBP_QUALITY = 85  # as frontend/scripts/optimize-images.ts
 
 
-def web_version(data: bytes, width: int) -> bytes:
-    """The photo as WebP, `width` px wide at most and upright, like
-    frontend/scripts/optimize-images.ts makes it."""
-    with Image.open(io.BytesIO(data)) as image:
+def web_version(photo: bytes | Path, width: int) -> bytes:
+    """The photo (its content or its file) as WebP, `width` px wide at most and
+    upright, like frontend/scripts/optimize-images.ts makes it."""
+    with Image.open(io.BytesIO(photo) if isinstance(photo, bytes) else photo) as image:
+        # A JPEG decodes at 1/2, 1/4 or 1/8 of its size when both sides stay
+        # at least `width`: a 34 Mpx photo then needs 25 MB, not 100 MB. Both
+        # sides, because the EXIF rotation can turn the height into the width.
+        image.draft(None, (width, width))
         im = ImageOps.exif_transpose(image)
         if im.width > width:
             height = max(1, round(im.height * width / im.width))
@@ -209,18 +225,23 @@ def web_version(data: bytes, width: int) -> bytes:
         return out.getvalue()
 
 
-def with_web_versions(bundle: Bundle) -> Bundle:
+def is_photo(path: str) -> bool:
+    return path.split("/")[0] in PHOTO_FOLDERS
+
+
+def with_web_versions(bundle: FileBundle) -> FileBundle:
     """The bundle with each photo extension in lower case (the LFS patterns
-    are) and the web versions of each photo beside it."""
-    out: Bundle = {}
-    for path, data in bundle.items():
+    are) and the web versions of each photo beside it. One photo at a time:
+    its web versions go to disk before the next one is decoded."""
+    out = FileBundle(bundle.dir)
+    for path in bundle:
         base, _, ext = path.rpartition(".")
-        if path.split("/")[0] not in PHOTO_FOLDERS or ext.lower() not in PHOTO_TYPES:
-            out[path] = data
+        if not is_photo(path) or ext.lower() not in PHOTO_TYPES:
+            out.files[path] = bundle.path(path)
             continue
-        out[f"{base}.{ext.lower()}"] = data
+        out.files[f"{base}.{ext.lower()}"] = bundle.path(path)
         for w in WEB_WIDTHS:
-            out[f"{base}-{w}.webp"] = web_version(data, int(w))
+            out.add(f"{base}-{w}.webp", web_version(bundle.path(path), int(w)))
     return out
 
 
@@ -239,8 +260,7 @@ class PhotoSink:
         s.lfs.patterns = patterns(text.decode())
         bundle = await asyncio.to_thread(with_web_versions, bundle)
         for p in bundle:
-            in_folder = p.split("/")[0] in PHOTO_FOLDERS
-            if in_folder and not tracked(f"{s.folder}/id/{p}", s.lfs.patterns):
+            if is_photo(p) and not tracked(f"{s.folder}/id/{p}", s.lfs.patterns):
                 raise ValueError(f"no LFS pattern of .gitattributes tracks {p}")
         return await s.submit(bundle, contributor, report)
 
@@ -253,12 +273,15 @@ def contribution_routes(
     repo: Repo | None = None,
     load_dataset: Callable[[], Awaitable[bytes]] | None = None,
     lfs: LfsStore | None = None,
+    load_references: Callable[[], Awaitable[bytes]] | None = None,
 ) -> APIRouter:
     if repo is None:
         repo = github_repo(settings)
     if lfs is None:
         lfs = lfs_store(settings)
     load = load_dataset or fetch_dataset(dataset_url(settings))
+    # The references of 01_references: one with no specimen yet is not new.
+    refs = load_references or fetch_dataset(dataset_url(settings, REFERENCES_CSV))
     reviewers = [
         r.strip() for r in str(settings.contributions_reviewers).split(",") if r.strip()
     ]
@@ -266,7 +289,7 @@ def contribution_routes(
         repo, base=settings.contributions_base, reviewers=reviewers, lfs=lfs
     )
     pipeline = Pipeline(
-        make_validator(cached(load)),
+        make_validator(cached(load), cached(refs)),
         sink if lfs is None else PhotoSink(sink),
         max_open=settings.contributions_max_open,
     )
@@ -277,6 +300,13 @@ def contribution_routes(
         files = {"allow": ALLOW_PHOTOS, "ignore_case": True}
     router = APIRouter(dependencies=[Depends(request_limits())])
     router.include_router(
-        contribution_router(pipeline, enabled=repo is not None, **files)
+        contribution_router(
+            pipeline,
+            enabled=repo is not None,
+            max_files=settings.contributions_max_files,
+            max_file_bytes=settings.contributions_max_file_bytes,
+            max_total_bytes=settings.contributions_max_total_bytes,
+            **files,
+        )
     )
     return router

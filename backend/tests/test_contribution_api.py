@@ -3,22 +3,26 @@ import csv
 import hashlib
 import io
 import json
-from collections import deque
+import tempfile
+from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import parse_qsl
 
 import httpx
 import httpx2
+import pytest
+from enacit4r_contrib.bundle import FileBundle
 from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
 from fastapi import FastAPI
-from mmw_data.validate import DATABASE_CSV, main
+from mmw_data.validate import DATABASE_CSV, REFERENCES_CSV, main
 from PIL import Image
 
 from modernmasonrydatabase.config import settings
 from modernmasonrydatabase.contribution_api import (
     BodyLimit,
     contribution_routes,
+    dataset_url,
     lfs_store,
     prune,
     web_version,
@@ -26,9 +30,11 @@ from modernmasonrydatabase.contribution_api import (
 
 # From the data repository: the 4 header rows, the row of N_id 227 with its
 # curve CSVs, and the row of N_id 1. Row 1 leaves "Crack measurements" blank,
-# so the validator does not require that column. The tests need no network.
+# so the validator does not require that column. Plus the References CSV.
+# The tests need no network.
 DATA = Path(__file__).parent / "fixtures"
 DATASET = (DATA / DATABASE_CSV).read_bytes()
+REFERENCES = (DATA / REFERENCES_CSV).read_bytes()
 NAME = "SW0.1-new"
 
 
@@ -47,8 +53,8 @@ COL = {n.strip(): j for j, n in enumerate(HEADER[3])}  # first occurrence
 
 
 def _example() -> list[str]:
-    row = next(r for r in _rows(DATASET)[4:] if r[1] == "227")
-    row = ["", "", *row[2:5], NAME, *row[6:]]
+    row = next(r for r in _rows(DATASET)[4:] if r[0] == "227")
+    row = ["", *row[1:4], NAME, *row[5:]]
     # SW0.1 has a crack method, which needs a photo the upload does not take yet.
     row[HEADER[3].index("Crack measurements")] = ""
     return row
@@ -82,8 +88,13 @@ def _client(repo=None, calls=None, lfs=None, **values) -> httpx.AsyncClient:
             calls.append(1)
         return DATASET
 
+    async def refs() -> bytes:
+        return REFERENCES
+
     app = FastAPI()
-    app.include_router(contribution_routes(_settings(**values), repo, load, lfs))
+    app.include_router(
+        contribution_routes(_settings(**values), repo, load, lfs, load_references=refs)
+    )
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
@@ -115,9 +126,25 @@ async def test_validate_and_contribute_open_a_pr(tmp_path):
     assert main([folder, "--dataset", str(DATA / DATABASE_CSV)]) == 0
 
 
-async def test_filled_n_is_refused():
+async def test_reference_of_01_references_is_not_new():
+    """(2027c) is in 01_references but no specimen of the fixture has it."""
     row = _example()
-    row[COL["N"]] = "999"
+    row[COL["Reference"]] = "Inzunza Araya et al. (2027c)"
+    async with _client() as c:
+        r = await c.post("/validate", files=_files(_kit(row)))
+    assert r.status_code == 200
+    assert r.json()["valid"] is True
+    assert r.json()["issues"] == [], r.text
+
+
+def test_references_url_is_beside_the_dataset():
+    url = dataset_url(_settings(), REFERENCES_CSV)
+    assert url.endswith("/data/01_references/ModernMasonryDatabase_EIA_References.csv")
+
+
+async def test_filled_n_id_is_refused():
+    row = _example()
+    row[COL["N_id"]] = "999"
     repo = FakeRepo()
     async with _client(repo) as c:
         r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit(row)))
@@ -318,6 +345,22 @@ async def test_an_untracked_photo_stops_the_submission():
     assert repo.commits == [] and server.objects == {}
 
 
+def test_web_version_decodes_a_large_jpeg_at_a_reduced_size(monkeypatch):
+    from modernmasonrydatabase import contribution_api
+
+    sizes = []
+    transpose = contribution_api.ImageOps.exif_transpose
+
+    def spy(image):
+        sizes.append(image.size)
+        return transpose(image)
+
+    monkeypatch.setattr(contribution_api.ImageOps, "exif_transpose", spy)
+    out = Image.open(io.BytesIO(web_version(_jpeg(4000, 3000), 512)))
+    assert sizes == [(1000, 750)]  # 1/4: 1/8 would give 375 < 512
+    assert out.size == (512, 384)
+
+
 def test_web_version_is_upright_and_never_larger():
     # EXIF orientation 6: the camera held the photo turned by 90 degrees.
     big = Image.open(io.BytesIO(web_version(_jpeg(3000, 1000, orientation=6), 1920)))
@@ -326,3 +369,69 @@ def test_web_version_is_upright_and_never_larger():
     assert big.size == (512, 171)
     small = Image.open(io.BytesIO(web_version(_png(), 512)))
     assert small.size == (40, 20) and small.mode == "RGBA"
+
+
+def test_web_version_reads_a_photo_file(tmp_path):
+    jpeg = _jpeg(3000, 1000, orientation=6)
+    (tmp_path / "photo").write_bytes(jpeg)
+    assert web_version(tmp_path / "photo", 512) == web_version(jpeg, 512)
+
+
+async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
+    # The request writes its files to TMPDIR, then removes them.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    reads = []
+    read = FileBundle.__getitem__
+
+    def spy(bundle, path):
+        reads.append(path)
+        return read(bundle, path)
+
+    def all_at_once(bundle):
+        raise AssertionError("items() and values() read every file at once")
+
+    monkeypatch.setattr(FileBundle, "__getitem__", spy)
+    monkeypatch.setattr(FileBundle, "items", all_at_once)
+    monkeypatch.setattr(FileBundle, "values", all_at_once)
+    sso, server = FakeSso(), FakeLfs()
+    repo = FakeRepo(branches={"dev": {".gitattributes": GITATTRIBUTES}})
+    bad = _photo_kit() | {f"07_fig_setup/fig_setup_{NAME}.JPG": b"not a photo"}
+    async with _client(repo, lfs=_lfs(sso, server)) as c:
+        r = await c.post("/validate", files=_files(bad))
+        # The photo check still reads each photo.
+        assert {"message": "not a JPG image"}.items() <= r.json()["issues"][0].items()
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        assert r.status_code == 201, r.text
+    # The checker read each photo once, on its own, in both requests.
+    photos = Counter(p for p in reads if "fig_" in p)
+    assert len(photos) == 2 and set(photos.values()) == {2}
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    no_webp = b"".join(
+        line for line in GITATTRIBUTES.splitlines(True) if b".webp" not in line
+    )
+    repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
+    async with _client(repo, lfs=_lfs(FakeSso(), FakeLfs())) as c:
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+    assert r.status_code == 502
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "limit, message",
+    [
+        ({"contributions_max_total_bytes": 10}, "Upload too large"),
+        ({"contributions_max_files": 0}, "Too many files"),
+    ],
+)
+async def test_the_upload_limits_are_settings(limit, message):
+    app = FastAPI()
+    app.include_router(contribution_routes(_settings(**limit), None, None))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
+    assert r.status_code == 400 and message in r.json()["detail"]

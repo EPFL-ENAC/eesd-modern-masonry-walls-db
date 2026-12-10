@@ -185,6 +185,7 @@
               }}
             </button>
           </div>
+          <p v-if="failure" class="epfl-alert epfl-alert-danger" role="alert">{{ failure }}</p>
           <div v-if="sending" class="submit-progress" role="status" aria-live="polite">
             <q-linear-progress indeterminate color="primary" />
             <p>{{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}</p>
@@ -312,17 +313,25 @@ const { t } = useI18n()
 // Open question 2: submissions become review requests on this repository.
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
-// Required: the columns every specimen in the database fills (open question 2); N and N_id are the curator's.
-const CURATOR = ['N', 'N_id']
+const CONTACT = 'enacit4research@epfl.ch'
+// Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
+// Reference may stay empty: the curator completes it.
+const CURATOR = ['N_id']
 const REQUIRED = new Set(
   fields
-    .filter((f) => !CURATOR.includes(f.key) && rows.every((r) => r.values[f.key] != null))
+    .filter(
+      (f) =>
+        !CURATOR.includes(f.key) &&
+        f.key !== 'Reference' &&
+        rows.every((r) => r.values[f.key] != null)
+    )
     .map((f) => f.key)
 )
 const CURVE = 'drift [%], horizontal_force [kN]'
 // The submission folder mirrors the dataset, keyed by specimen name.
 const TREE = [
   { key: 'table', path: 'ModernMasonryDatabase_EIA_Database.csv', required: true },
+  { key: 'references', path: '01_references/ModernMasonryDatabase_EIA_References.csv' },
   { key: 'fd', path: '02_fd_curve/fd_curve_<specimen>.csv', columns: CURVE },
   {
     key: 'envelope',
@@ -373,6 +382,8 @@ const picked = ref<Picked>({ files: [], skipped: [] })
 const check = ref<{ files: PickedFile[]; valid: boolean; issues: Issue[] } | null>(null)
 const checking = ref(false)
 const sending = ref(false)
+// A failed check or submission, shown beside the buttons.
+const failure = ref('')
 // Seconds since Submit: a large upload takes a while, and a counter shows that it moves.
 const elapsed = ref(0)
 const receipt = ref<{ id: string; url: string } | null>(null)
@@ -394,13 +405,17 @@ const canSubmit = computed(
     [who.name, who.email, who.institution].every((v) => v.trim())
 )
 
-const failed = (f: Failure) => f.message || t('submit.failed', { status: f.status })
+const failed = (f: Failure) =>
+  f.kind === 'server'
+    ? t('submit.serverError', { email: CONTACT })
+    : f.message || t('submit.failed', { status: f.status })
 
 function use(p: Picked) {
   picked.value = p
   check.value = null
   receipt.value = null
   error.value = ''
+  failure.value = ''
   if (p.files.length) void runCheck()
 }
 
@@ -422,26 +437,33 @@ function clear() {
 async function runCheck() {
   const files = picked.value.files
   checking.value = true
-  error.value = ''
-  const r = await validate(files)
-  checking.value = false
-  if (files !== picked.value.files) return // the files changed while checking
-  if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
-  else error.value = failed(r)
+  failure.value = ''
+  try {
+    const r = await validate(files)
+    if (files !== picked.value.files) return // the files changed while checking
+    if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    checking.value = false
+  }
 }
 
 async function send() {
   if (!canSubmit.value) return
   const files = picked.value.files
   sending.value = true
-  error.value = ''
+  failure.value = ''
   elapsed.value = 0
   const timer = setInterval(() => elapsed.value++, 1000)
-  const r = await submit(files, who).finally(() => clearInterval(timer))
-  sending.value = false
-  if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
-  else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
-  else error.value = failed(r)
+  try {
+    const r = await submit(files, who)
+    if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
+    else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    clearInterval(timer)
+    sending.value = false
+  }
 }
 </script>
 

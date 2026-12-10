@@ -22,7 +22,9 @@ export type Contributor = {
   note: string
 }
 
-export type Failure = { kind: 'error'; status: number; message: string }
+// 'server': the server died, timed out or answered a 5xx or a body that is not
+// JSON. The page then gives the contact address.
+export type Failure = { kind: 'error'; status: number; message: string } | { kind: 'server' }
 export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[] } | Failure
 export type SubmitResult =
   | { kind: 'ok'; id: string; url: string; issues: Issue[] }
@@ -98,14 +100,19 @@ function form(files: PickedFile[], fields: Record<string, string> = {}) {
 
 type Body = { valid?: boolean; issues?: Issue[]; id?: string; url?: string; detail?: unknown }
 
-async function post(path: string, body: FormData): Promise<{ status: number; body: Body }> {
+/** The status and the JSON body, or null when the server failed (see Failure). */
+async function post(path: string, body: FormData): Promise<{ status: number; body: Body } | null> {
   try {
     const r = await fetch(BASE + path, { method: 'POST', body })
-    return { status: r.status, body: ((await r.json().catch(() => ({}))) ?? {}) as Body }
+    const json = (await r.json()) as Body | null
+    if (r.status >= 500 || typeof json !== 'object' || json === null) return null
+    return { status: r.status, body: json }
   } catch {
-    return { status: 0, body: {} } // network down: no HTTP status
+    return null // network error, or a body that is not JSON
   }
 }
+
+const SERVER: Failure = { kind: 'server' }
 
 /** The server's reason, as text; '' when it gave none (the page then names the status). */
 function detail(body: Body): string {
@@ -129,13 +136,17 @@ const failure = (status: number, body: Body): Failure => ({
 })
 
 export async function validate(files: PickedFile[]): Promise<CheckResult> {
-  const { status, body } = await post('/validate', form(files))
+  const r = await post('/validate', form(files))
+  if (!r) return SERVER
+  const { status, body } = r
   if (status === 200) return { kind: 'ok', valid: !!body.valid, issues: body.issues ?? [] }
   return failure(status, body)
 }
 
 export async function submit(files: PickedFile[], contributor: Contributor): Promise<SubmitResult> {
-  const { status, body } = await post('/contributions', form(files, contributor))
+  const r = await post('/contributions', form(files, contributor))
+  if (!r) return SERVER
+  const { status, body } = r
   if (status === 201) {
     return { kind: 'ok', id: String(body.id), url: String(body.url), issues: body.issues ?? [] }
   }

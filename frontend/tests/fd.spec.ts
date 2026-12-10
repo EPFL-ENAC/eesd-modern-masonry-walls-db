@@ -16,9 +16,10 @@ describe('toAxes', () => {
 describe('limitPoints', () => {
   it('reads ± from the database, the − side mirrored', () => {
     const p = limitPoints(r, 'Pavia')
+    // 03/12/2026 delivery: the corrected envelope of 227 moved its peak.
     expect(p.max).toEqual([
-      [0.17, 107.5],
-      [-0.14, -99.4375]
+      [0.165, 108],
+      [-0.141, -99.7]
     ])
     // δcr is a single drift since 22/10/2026: drawn on both sides.
     expect(p.cracking).toEqual([
@@ -30,12 +31,12 @@ describe('limitPoints', () => {
   it('takes yield and ultimate from the chosen bilinear method', () => {
     // Pavia and EPFL share column names: this fails if one overwrites the other.
     expect(limitPoints(r, 'Pavia').yield[0]).toEqual([
-      expect.closeTo(0.0859, 4),
-      expect.closeTo(92.41, 2)
+      expect.closeTo(0.087, 4),
+      expect.closeTo(93.6, 2)
     ])
     expect(limitPoints(r, 'EPFL').yield[0]).toEqual([
-      expect.closeTo(0.0843, 4),
-      expect.closeTo(95.93, 2)
+      expect.closeTo(0.084, 4),
+      expect.closeTo(95.9, 2)
     ])
   })
 })

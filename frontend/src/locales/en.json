@@ -133,7 +133,7 @@
     "U": "U — unfilled"
   },
   "fieldShort": {
-    "N": "N°",
+    "N_id": "N°",
     "Specimen name": "Specimen",
     "Unit type": "Unit",
     "N° courses": "Courses",
@@ -343,7 +343,7 @@
       "files": "File structure",
       "glossary": "Glossary of fields"
     },
-    "filesIntro": "Every file is named after the specimen's N_id, the number that never changes; the N column only counts the rows. Curves are stored as drift [%] and force [kN].",
+    "filesIntro": "Every file is named after the specimen's N_id, the number that never changes. Curves are stored as drift [%] and force [kN].",
     "folders": {
       "01_references": "References",
       "02_fd_curve": "Force-displacement",
@@ -550,7 +550,8 @@
     "optional": "Optional",
     "curator": "Assigned by the curator",
     "tree": {
-      "table": "the database's 4 header rows, then one row per specimen, {n} columns; leave N blank",
+      "table": "the database's 4 header rows, then one row per specimen, {n} columns; leave N_id blank",
+      "references": "the header of the database's References file, then one row per new reference, with its citation if you have it; leave Nref blank. A specimen's Reference may stay empty: the curator completes it",
       "fd": "Force–drift curve —",
       "envelope": "Backbone envelope per direction, Pavia and EPFL; Pavia also per loading cycle M —",
       "bilinear": "Bilinear idealisation per direction, Pavia and EPFL; Pavia also per loading cycle M —",
@@ -558,7 +559,7 @@
     },
     "downloadKit": "Download the starter kit",
     "noGuide": "No guide has been written for this database yet.",
-    "readme": "Modern Masonry Database — submission starter kit\n\nModernMasonryDatabase_EIA_Database.csv: the database's 4 header rows (column number, category, number in the category, name), then one row per specimen, {n} columns. Leave N blank: the curator assigns it. The row for SW0.1 is an example; replace it. Categories VI (Pavia) and VII (EPFL) hold the same variables for the two bilinear idealisations: the category row tells them apart.\n\nResponse files are named after the specimen and placed in the folder of their type:\n  02_fd_curve/fd_curve_{s}.csv\n  03_envelope_Pavia/ and 04_envelope_EPFL/envelope_{s}_pos.csv and _neg.csv\n  05_bilinear_curve_Pavia/ and 06_bilinear_curve_EPFL/bilinear_{s}_pos.csv and _neg.csv\n  Pavia also has one file per loading cycle M: envelope_{s}_pos_cycleM.csv, bilinear_{s}_neg_cycleM.csv…\n  Photos (JPEG or PNG, up to 20 MB, one per folder and specimen):\n  07_fig_setup/fig_setup_{s}.jpg, 08_fig_failmode/fig_failmode_{s}.jpg\n  09_fig_materials/fig_mat_{s}.jpg, 10_fig_cracks/fig_cracks_{s}.jpg\n  A specimen with a crack measurement method needs its crack photo.\n\nCurves have two columns: drift [%], horizontal_force [kN].\nThe column definitions are in the data dictionary on the Documentation page.",
+    "readme": "Modern Masonry Database — submission starter kit\n\nModernMasonryDatabase_EIA_Database.csv: the database's 4 header rows (column number, category, number in the category, name), then one row per specimen, {n} columns. Leave N_id blank: the curator assigns it. The row for SW0.1 is an example; replace it. Its Reference may stay empty. Categories VI (Pavia) and VII (EPFL) hold the same variables for the two bilinear idealisations: the category row tells them apart.\n\n01_references/ModernMasonryDatabase_EIA_References.csv (optional): the header of the database's References file. Add one row per new reference, with its citation if you have it, and leave Nref blank. A reference the database already has does not go here.\n\nResponse files are named after the specimen and placed in the folder of their type:\n  02_fd_curve/fd_curve_{s}.csv\n  03_envelope_Pavia/ and 04_envelope_EPFL/envelope_{s}_pos.csv and _neg.csv\n  05_bilinear_curve_Pavia/ and 06_bilinear_curve_EPFL/bilinear_{s}_pos.csv and _neg.csv\n  Pavia also has one file per loading cycle M: envelope_{s}_pos_cycleM.csv, bilinear_{s}_neg_cycleM.csv…\n  Photos (JPEG or PNG, up to 20 MB, one per folder and specimen):\n  07_fig_setup/fig_setup_{s}.jpg, 08_fig_failmode/fig_failmode_{s}.jpg\n  09_fig_materials/fig_mat_{s}.jpg, 10_fig_cracks/fig_cracks_{s}.jpg\n  A specimen with a crack measurement method needs its crack photo.\n\nCurves have two columns: drift [%], horizontal_force [kN].\nThe column definitions are in the data dictionary on the Documentation page.",
     "p2": "Measured responses are separate files, one per specimen, named after the specimen they belong to ({file} for the specimen named SW0.1) and placed in the folder of their type. Drop the folder, a zip of it, or the files themselves: they are matched to the specimens by name.",
     "files": "Files ({n})",
     "clear": "Clear",
@@ -586,7 +587,8 @@
     },
     "receipt": "Submission {id} received.",
     "reviewLink": "See the review request",
-    "failed": "The server did not answer as expected (status {status}). Try again later."
+    "failed": "The server did not answer as expected (status {status}). Try again later.",
+    "serverError": "The server could not process your submission. Nothing was submitted. Please contact {email}."
   },
   "units": {
     "plusMinus": "(+ / −)",
