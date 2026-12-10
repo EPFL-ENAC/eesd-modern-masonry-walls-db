@@ -1,8 +1,8 @@
-# Build: docker build -t eesd-import backend-rs
+# Build: docker build -t eesd-import:full backend-rs
 FROM rust:1-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends cmake nasm && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY Cargo.toml Cargo.lock gitattributes ./
+COPY Cargo.toml Cargo.lock ./
 COPY src src
 RUN cargo build --release --locked
 
