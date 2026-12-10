@@ -11,6 +11,7 @@ the Git LFS server, and the pull request holds their pointer files.
 import asyncio
 import io
 import logging
+import posixpath
 import time
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
@@ -29,6 +30,7 @@ from mmw_data.validate import (
     ALLOW_PHOTOS,
     PHOTO_FOLDERS,
     PHOTO_TYPES,
+    REFERENCES_CSV,
     SKIP,
     WEB_WIDTHS,
     make_validator,
@@ -113,10 +115,15 @@ def request_limits(
     return check
 
 
-def dataset_url(settings) -> str:
+def dataset_url(settings, path: str | None = None) -> str:
+    """The raw URL of the Database CSV, or of `path` beside it."""
+    if path is None:
+        path = settings.dataset_path
+    else:
+        path = posixpath.join(posixpath.dirname(settings.dataset_path), path)
     return (
         f"https://raw.githubusercontent.com/{settings.contributions_repo}/"
-        f"{settings.contributions_base}/{settings.dataset_path}"
+        f"{settings.contributions_base}/{path}"
     )
 
 
@@ -253,12 +260,15 @@ def contribution_routes(
     repo: Repo | None = None,
     load_dataset: Callable[[], Awaitable[bytes]] | None = None,
     lfs: LfsStore | None = None,
+    load_references: Callable[[], Awaitable[bytes]] | None = None,
 ) -> APIRouter:
     if repo is None:
         repo = github_repo(settings)
     if lfs is None:
         lfs = lfs_store(settings)
     load = load_dataset or fetch_dataset(dataset_url(settings))
+    # The references of 01_references: one with no specimen yet is not new.
+    refs = load_references or fetch_dataset(dataset_url(settings, REFERENCES_CSV))
     reviewers = [
         r.strip() for r in str(settings.contributions_reviewers).split(",") if r.strip()
     ]
@@ -266,7 +276,7 @@ def contribution_routes(
         repo, base=settings.contributions_base, reviewers=reviewers, lfs=lfs
     )
     pipeline = Pipeline(
-        make_validator(cached(load)),
+        make_validator(cached(load), cached(refs)),
         sink if lfs is None else PhotoSink(sink),
         max_open=settings.contributions_max_open,
     )

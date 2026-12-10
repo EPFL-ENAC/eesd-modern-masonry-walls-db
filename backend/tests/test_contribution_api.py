@@ -12,13 +12,14 @@ import httpx2
 from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
 from fastapi import FastAPI
-from mmw_data.validate import DATABASE_CSV, main
+from mmw_data.validate import DATABASE_CSV, REFERENCES_CSV, main
 from PIL import Image
 
 from modernmasonrydatabase.config import settings
 from modernmasonrydatabase.contribution_api import (
     BodyLimit,
     contribution_routes,
+    dataset_url,
     lfs_store,
     prune,
     web_version,
@@ -26,9 +27,11 @@ from modernmasonrydatabase.contribution_api import (
 
 # From the data repository: the 4 header rows, the row of N_id 227 with its
 # curve CSVs, and the row of N_id 1. Row 1 leaves "Crack measurements" blank,
-# so the validator does not require that column. The tests need no network.
+# so the validator does not require that column. Plus the References CSV.
+# The tests need no network.
 DATA = Path(__file__).parent / "fixtures"
 DATASET = (DATA / DATABASE_CSV).read_bytes()
+REFERENCES = (DATA / REFERENCES_CSV).read_bytes()
 NAME = "SW0.1-new"
 
 
@@ -47,8 +50,8 @@ COL = {n.strip(): j for j, n in enumerate(HEADER[3])}  # first occurrence
 
 
 def _example() -> list[str]:
-    row = next(r for r in _rows(DATASET)[4:] if r[1] == "227")
-    row = ["", "", *row[2:5], NAME, *row[6:]]
+    row = next(r for r in _rows(DATASET)[4:] if r[0] == "227")
+    row = ["", *row[1:4], NAME, *row[5:]]
     # SW0.1 has a crack method, which needs a photo the upload does not take yet.
     row[HEADER[3].index("Crack measurements")] = ""
     return row
@@ -82,8 +85,13 @@ def _client(repo=None, calls=None, lfs=None, **values) -> httpx.AsyncClient:
             calls.append(1)
         return DATASET
 
+    async def refs() -> bytes:
+        return REFERENCES
+
     app = FastAPI()
-    app.include_router(contribution_routes(_settings(**values), repo, load, lfs))
+    app.include_router(
+        contribution_routes(_settings(**values), repo, load, lfs, load_references=refs)
+    )
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
@@ -115,9 +123,25 @@ async def test_validate_and_contribute_open_a_pr(tmp_path):
     assert main([folder, "--dataset", str(DATA / DATABASE_CSV)]) == 0
 
 
-async def test_filled_n_is_refused():
+async def test_reference_of_01_references_is_not_new():
+    """(2027c) is in 01_references but no specimen of the fixture has it."""
     row = _example()
-    row[COL["N"]] = "999"
+    row[COL["Reference"]] = "Inzunza Araya et al. (2027c)"
+    async with _client() as c:
+        r = await c.post("/validate", files=_files(_kit(row)))
+    assert r.status_code == 200
+    assert r.json()["valid"] is True
+    assert r.json()["issues"] == [], r.text
+
+
+def test_references_url_is_beside_the_dataset():
+    url = dataset_url(_settings(), REFERENCES_CSV)
+    assert url.endswith("/data/01_references/ModernMasonryDatabase_EIA_References.csv")
+
+
+async def test_filled_n_id_is_refused():
+    row = _example()
+    row[COL["N_id"]] = "999"
     repo = FakeRepo()
     async with _client(repo) as c:
         r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit(row)))
