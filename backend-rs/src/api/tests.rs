@@ -296,7 +296,7 @@ async fn requests_are_limited() {
     let s = site(false, |_| {}).await;
     let (status, body) = s.get("/limits").await;
     let limits =
-        json!({"max_files": 500, "max_file_bytes": 1 << 30, "max_total_bytes": 2u64 << 30});
+        json!({"max_files": 5000, "max_file_bytes": 1 << 30, "max_total_bytes": 2u64 << 30});
     assert_eq!((status, body), (200, limits));
     let empty = json!({"valid": false, "issues": [{
         "message": "No files to submit", "file": null, "row": null,
@@ -328,6 +328,8 @@ async fn requests_are_limited() {
     let (status, body) = s.get("/").await;
     assert_eq!((status, &body["name"]), (200, &json!("eesd-import")));
     assert_eq!(s.get("/nope").await, (404, json!({"detail": "Not Found"})));
+    let not_allowed = json!({"detail": "Method Not Allowed"});
+    assert_eq!(s.get("/validate").await, (405, not_allowed));
 }
 
 #[tokio::test]

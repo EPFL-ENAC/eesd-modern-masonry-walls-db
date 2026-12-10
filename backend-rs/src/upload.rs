@@ -23,7 +23,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            max_files: 500,
+            max_files: 5000,
             max_file_bytes: MAX_FILE_BYTES,
             max_total_bytes: MAX_TOTAL_BYTES,
         }
@@ -226,9 +226,33 @@ pub fn safe_path(name: &str) -> Result<String, BundleError> {
             .split('/')
             .any(|s| s.is_empty() || s == "." || s == "..")
     {
-        return Err(BundleError(format!("Unsafe path: {name:?}")));
+        return Err(BundleError(format!("Unsafe path: {}", py_repr(name))));
     }
     Ok(path.to_string())
+}
+
+/// Python's `repr` of a text: single quotes, or double quotes when the text
+/// has a single quote and no double one. A character over U+007F stays as it
+/// is (Python escapes the ones that do not print).
+fn py_repr(text: &str) -> String {
+    let quote = match text.contains('\'') && !text.contains('"') {
+        true => '"',
+        false => '\'',
+    };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out += "\\\\",
+            '\n' => out += "\\n",
+            '\r' => out += "\\r",
+            '\t' => out += "\\t",
+            c if c == quote => out.extend(['\\', c]),
+            c if c < ' ' || c == '\x7f' => out += &format!("\\x{:02x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
 }
 
 fn strip_top_folder(files: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
@@ -360,6 +384,15 @@ mod tests {
             assert!(safe_path(bad).is_err(), "{bad}");
         }
         assert_eq!(safe_path("./a/b.csv").unwrap(), "a/b.csv");
+        // The message has Python's repr of the name.
+        let message = |name: &str| safe_path(name).unwrap_err().0;
+        assert_eq!(message("../a.csv"), "Unsafe path: '../a.csv'");
+        assert_eq!(message("../it's"), r#"Unsafe path: "../it's""#);
+        assert_eq!(message("../a\"b'c"), r#"Unsafe path: '../a"b\'c'"#);
+        assert_eq!(
+            message("a\\b\n\0\x7f\té"),
+            r"Unsafe path: 'a\\b\n\x00\x7f\té'"
+        );
     }
 
     #[test]

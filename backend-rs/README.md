@@ -67,14 +67,16 @@ The CPU work (archives, validator, photos, hashes) runs on blocking threads.
 
 - `GET /` answers the name and version of this crate (`eesd-import`), not
   those of the Python package.
-- A method that a route does not take gets 405 with an empty body. FastAPI
-  answers `{"detail": "Method Not Allowed"}`.
 - The keys of a JSON object come in alphabetical order.
 - A part over a cap is read and dropped, and the request is read to its end
   before the 400. Python writes the whole request to disk first.
+- A body over the body limit is read and dropped, up to twice the limit,
+  before the 413. Python answers at once.
 - A body that is not multipart is an empty form. Python also reads a
   URL-encoded form. The text of a 400 for a malformed multipart body is that
   of axum.
+- The text of "Unsafe path" has Python's `repr` of the name, but a character
+  over U+007F that does not print is not escaped.
 - The 422 of an invalid contributor has the error list of pydantic (`type`,
   `loc`, `msg`, `input`, `ctx`). Two cases differ: an ORCID takes ASCII
   digits only (pydantic takes any Unicode digit), and the text for a

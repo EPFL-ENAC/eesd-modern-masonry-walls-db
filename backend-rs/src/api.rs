@@ -190,6 +190,9 @@ pub fn router(cfg: Config) -> Router {
         .route("/validate", post(validate))
         .route("/contributions", post(contribute))
         .fallback(async || detail(StatusCode::NOT_FOUND, "Not Found"))
+        .method_not_allowed_fallback(async || {
+            detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
+        })
         // `body_limit` is the limit.
         .layer(DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
