@@ -3,9 +3,10 @@
 A copy of the site's backend/bench/run.py (branch feat/streaming-import), with
 three changes, to measure the Rust server the same way as the Python one:
 --backend sets the folder the server command runs in (and the Docker mounts);
---docker-cmd sets the command of the Docker image; peak_tmp_du_mib adds the
-peak size of all the files under TMPDIR, open or closed (peak_tmp_mib counts
-only the files that the server holds open); in Docker, vm_hwm_mib adds the
+--docker-cmd sets the command of the Docker image; peak_tmp_all_mib adds the
+peak size of all the files under TMPDIR: the files there, plus the open files
+already deleted, as Starlette's upload spools (peak_tmp_mib counts only the
+files that the server holds open); in Docker, vm_hwm_mib adds the
 peak resident memory of the server process (VmHWM of PID 1), without the
 page cache that the cgroup's memory.peak also counts.
 
@@ -50,7 +51,7 @@ CONTRIBUTOR = {"name": "Bench", "email": "bench@example.org", "institution": "La
 FIELDS = [
     "dataset", "tests", "form", "parts", "upload_mib", "route", "limits",
     "server", "memory_limit", "status", "outcome", "peak_rss_mib", "wall_s",
-    "peak_tmp_mib", "peak_tmp_du_mib", "vm_hwm_mib", "lfs_objects", "lfs_mib", "detail",
+    "peak_tmp_mib", "peak_tmp_all_mib", "vm_hwm_mib", "lfs_objects", "lfs_mib", "detail",
 ]  # fmt: skip
 
 
@@ -157,10 +158,10 @@ class TmpSampler(threading.Thread):
         super().__init__(daemon=True)
         self.pid, self.tmpdir = pid, os.path.realpath(tmpdir)
         self.peak = 0
-        self.peak_du = 0
+        self.peak_all = 0
         self.done = threading.Event()
 
-    def sample(self) -> int:
+    def sample(self, deleted_only: bool = False) -> int:
         out = subprocess.run(
             ["lsof", "-n", "-P", "-p", str(self.pid), "-Ftsn"],
             capture_output=True,
@@ -176,7 +177,9 @@ class TmpSampler(threading.Thread):
             elif tag == "s":
                 size = int(value)
             elif tag == "n" and kind == "REG":
-                if os.path.realpath(value.split(" (")[0]).startswith(self.tmpdir):
+                path = os.path.realpath(value.split(" (")[0])
+                gone = not os.path.exists(path)
+                if path.startswith(self.tmpdir) and (gone or not deleted_only):
                     total += size
         return total
 
@@ -193,7 +196,7 @@ class TmpSampler(threading.Thread):
     def run(self) -> None:
         while not self.done.is_set():
             self.peak = max(self.peak, self.sample())
-            self.peak_du = max(self.peak_du, self.du())
+            self.peak_all = max(self.peak_all, self.du() + self.sample(True))
             self.done.wait(0.1)
 
 
@@ -269,7 +272,7 @@ def run_local(args, lfs: FakeLfs, env: dict, run: dict, path: Path) -> dict:
         "peak_rss_mib": round(usage.ru_maxrss * scale / 2**20, 1),
         "wall_s": round(wall, 2),
         "peak_tmp_mib": round(sampler.peak / 2**20, 1),
-        "peak_tmp_du_mib": round(sampler.peak_du / 2**20, 1),
+        "peak_tmp_all_mib": round(sampler.peak_all / 2**20, 1),
         "detail": detail,
     }
 
@@ -326,7 +329,7 @@ def run_docker(args, lfs: FakeLfs, env: dict, run: dict, path: Path) -> dict:
         "peak_rss_mib": round(int(peak) / 2**20, 1) if peak.isdigit() else "",
         "wall_s": round(wall, 2),
         "peak_tmp_mib": "",
-        "peak_tmp_du_mib": "",
+        "peak_tmp_all_mib": "",
         "vm_hwm_mib": round(int(hwm[0]) / 1024, 1) if hwm else "",
         "detail": ("OOMKilled; " if oom else "") + detail,
     }

@@ -46,6 +46,9 @@ optional) and one `files` part per file, or one archive part.
 - The rate limits, the queue limit (`max_open`), the `contributor` JSON field
   and the signed-in identity.
 - CMYK JPEG photos: refused (Pillow converts them).
+- A palette PNG with transparency gives an RGBA WebP here. Python gives RGB.
+- No guard on the pixel count of a photo (Pillow refuses decompression bombs).
+- The photo checks of the validator (file signature, 20 MiB a photo).
 
 ## Crates
 
@@ -101,19 +104,32 @@ temporary files.
 | 10 | folder | 230 MiB | 164–174 MiB | 19.2–20.7 s | 17.4–17.8 s | Python 256m, Rust 192m |
 | 10 | zip | 229 MiB | 155–157 MiB | 19.6–19.8 s | 17.6–19.1 s | Python 256m, Rust 192m |
 
-Both fail at 128m.
+The limits tried are 128m, 192m, 256m and 512m, one run each. Both fail at
+128m. At 192m, Rust n10 folder has about 18 MiB of margin. Image size: Python
+234 MB, Rust 167 MB (a 13 MB binary on Debian slim).
+
+The servers at rest differ by about the same amount: after `/validate`, Python
+uses 84–124 MiB and Rust 12–18 MiB. So the Rust gain is the runtime (the
+Python interpreter and its libraries), not the import itself.
 
 On macOS (peak RSS of the process, `ru_maxrss`). The macOS allocator keeps
 freed memory, so these peaks are higher than on Linux for both servers.
+Temporary disk is the peak size of the files under TMPDIR, plus the open
+files already deleted (Starlette's upload spools). It is sampled every 0.1 s.
 
-| n | Form | Python peak RSS | Rust peak RSS | Python time | Rust time | Temporary disk, both |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | folder | 402 MiB | 299 MiB | 1.6 s | 1.5 s | 16 MiB |
-| 10 | folder | 410 MiB | 262 MiB | 14.6 s | 14.2 s | 159 MiB |
-| 10 | zip | 415 MiB | 286 MiB | 14.9 s | 14.4 s | about 2 x 140 MiB |
-| 20 | folder | 376 MiB | 273 MiB | 29.5 s | 28.1 s | 318 MiB |
-| 80 | folder | 401 MiB (earlier run) | 268 MiB | 118 s (earlier run) | 115 s | 1.1 GiB |
-| 80 | zip | 347 MiB (earlier run) | 273 MiB | 120 s (earlier run) | 118 s | about 2 x 1.1 GiB |
+| n | Form | Python peak RSS | Rust peak RSS | Python time | Rust time | Python temp disk | Rust temp disk |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | folder | 403 MiB | 300 MiB | 1.7 s | 1.6 s | 16 MiB | 16 MiB |
+| 10 | folder | 372–410 MiB | 262–296 MiB | 14.6–14.7 s | 14.2 s | 159 MiB | 159 MiB |
+| 10 | zip | 407–415 MiB | 269–286 MiB | 14.8–14.9 s | 14.4 s | 242 MiB | 258 MiB |
+| 20 | folder | 376–379 MiB | 252–273 MiB | 29.5–29.6 s | 28.1–28.3 s | 447 MiB | 318 MiB |
+| 20 | zip | 361–362 MiB | 267–277 MiB | 29.7–29.9 s | 28.7–28.8 s | 482 MiB | 544 MiB |
+| 80 | folder | 401 MiB (earlier run) | 268 MiB | 118 s (earlier run) | 115 s | not measured | 1.24 GiB |
+| 80 | zip | 347 MiB (earlier run) | 273 MiB | 120 s (earlier run) | 118 s | not measured | 2.1 GiB |
+
+The Python n80 lines come from an earlier run of the same benchmark. In this
+run, the backend's own settings kept the 1 GiB cap for one part, so n80.zip
+was refused.
 
 With `WEB_DECODE=once` (one JPEG decode for both web versions), Rust takes
 11.4 s at n10 and 92.5 s at n80, 20 % less. The Python backend can do the
@@ -126,7 +142,8 @@ decoded pixels at 1/2 scale add 25–30 MB. The Rust process peak is this
 decode plus about 25 MB. `jpeg-decoder` and `zune-jpeg` keep the same
 coefficients (`zune-jpeg` has no scaled decode). To pass in 128m, a decoder
 must keep only the coefficients that the scale uses (16 of 64 at 1/2 scale).
-No crate does this.
+None of the three decoders measured here (`mozjpeg`, `jpeg-decoder`,
+`zune-jpeg`) does this.
 
 Time: the photos take about 95 % of the time, in libjpeg-turbo and libwebp
 (the same C libraries as Pillow). Rust is not faster there.

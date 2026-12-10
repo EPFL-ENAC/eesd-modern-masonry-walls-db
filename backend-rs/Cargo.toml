@@ -24,6 +24,3 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 unicode-normalization = "0.1.26"
 webp = { version = "0.3.1", default-features = false }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-
-[dev-dependencies]
-tower = { version = "0.5.3", features = ["util"] }
