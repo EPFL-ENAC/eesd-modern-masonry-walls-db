@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::photos::Error;
 use crate::upload::Issue;
 
-pub const DEFAULT_API_URL: &str = "https://api.github.com";
+const DEFAULT_API_URL: &str = "https://api.github.com";
 /// Text of the files sent inside one tree request. GitHub limits the requests
 /// that create content (about 80 per minute), so a request per file does not
 /// scale.
@@ -1201,16 +1201,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_error_is_retried() {
-        // Nothing listens on the port for the first attempt.
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        // Nothing listens on the port for the first attempt. The socket is
+        // bound, so no other test takes the port.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
         let url = format!("http://{address}");
         let mut gh = GitHub::new("owner/name", Some("t"), None, &url).unwrap();
         gh.second = Duration::from_millis(200);
         let late = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            serve(tokio::net::TcpListener::bind(address).await.unwrap())
+            serve(socket.listen(16).unwrap())
         });
         assert_eq!(gh.count_open().await.unwrap(), 0);
         assert_eq!(calls(&late.await.unwrap()).len(), 1);
@@ -1377,6 +1378,21 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    /// An axum handler needs futures that can move between threads.
+    #[test]
+    fn the_futures_are_send() {
+        fn send<T: Send>(_: T) {}
+        fn sync<T: Sync>(_: &T) {}
+        let gh = GitHub::new("o/r", Some("t"), None, DEFAULT_API_URL).unwrap();
+        sync(&gh);
+        let c = ada();
+        send(gh.submit(submission(&c, vec![])));
+        send(gh.get_file(None, "a"));
+        send(gh.count_open());
+        send(gh.commit_tree("p", vec![], &[], "m"));
+        send(gh.delete_branch("b"));
     }
 
     #[test]
