@@ -299,6 +299,17 @@ def contribution_routes(
     else:
         files = {"allow": ALLOW_PHOTOS, "ignore_case": True}
     router = APIRouter(dependencies=[Depends(request_limits())])
+
+    @router.get("/limits")
+    async def limits() -> dict[str, int]:
+        """The upload limits, so that the Submit page can show them and refuse a file
+        before it uploads it. They come from the settings: one source."""
+        return {
+            "max_files": settings.contributions_max_files,
+            "max_file_bytes": settings.contributions_max_file_bytes,
+            "max_total_bytes": settings.contributions_max_total_bytes,
+        }
+
     router.include_router(
         contribution_router(
             pipeline,

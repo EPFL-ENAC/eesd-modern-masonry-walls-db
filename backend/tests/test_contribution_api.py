@@ -435,3 +435,16 @@ async def test_the_upload_limits_are_settings(limit, message):
     ) as c:
         r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
     assert r.status_code == 400 and message in r.json()["detail"]
+
+
+async def test_the_limits_route_gives_the_settings():
+    """The Submit page shows these limits and refuses a file over them."""
+    values = {
+        "contributions_max_files": 7,
+        "contributions_max_file_bytes": 1000,
+        "contributions_max_total_bytes": 5000,
+    }
+    async with _client(**values) as c:
+        r = await c.get("/limits")
+    assert r.status_code == 200
+    assert r.json() == {"max_files": 7, "max_file_bytes": 1000, "max_total_bytes": 5000}
