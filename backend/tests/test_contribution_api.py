@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl
 
 import httpx
 import httpx2
+import pytest
 from enacit4r_contrib.bundle import FileBundle
 from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
@@ -419,13 +420,18 @@ async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-async def test_the_upload_limits_are_settings():
+@pytest.mark.parametrize(
+    "limit, message",
+    [
+        ({"contributions_max_total_bytes": 10}, "Upload too large"),
+        ({"contributions_max_files": 0}, "Too many files"),
+    ],
+)
+async def test_the_upload_limits_are_settings(limit, message):
     app = FastAPI()
-    app.include_router(
-        contribution_routes(_settings(contributions_max_total_bytes=10), None, None)
-    )
+    app.include_router(contribution_routes(_settings(**limit), None, None))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:
         r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
-    assert r.status_code == 400 and "Upload too large" in r.json()["detail"]
+    assert r.status_code == 400 and message in r.json()["detail"]
