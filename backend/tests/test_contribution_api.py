@@ -4,12 +4,14 @@ import hashlib
 import io
 import json
 import tempfile
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import parse_qsl
 
 import httpx
 import httpx2
+import pytest
+from enacit4r_contrib.bundle import FileBundle
 from enacit4r_contrib.lfs import pointer
 from enacit4r_contrib.testing import FakeRepo
 from fastapi import FastAPI
@@ -19,7 +21,6 @@ from PIL import Image
 from modernmasonrydatabase.config import settings
 from modernmasonrydatabase.contribution_api import (
     BodyLimit,
-    _PhotosOutOfItems,
     contribution_routes,
     dataset_url,
     lfs_store,
@@ -379,14 +380,19 @@ def test_web_version_reads_a_photo_file(tmp_path):
 async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
     # The request writes its files to TMPDIR, then removes them.
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    seen = []
-    items = _PhotosOutOfItems.items
+    reads = []
+    read = FileBundle.__getitem__
 
-    def spy(bundle):
-        seen.append([p for p, _ in items(bundle)])
-        return items(bundle)
+    def spy(bundle, path):
+        reads.append(path)
+        return read(bundle, path)
 
-    monkeypatch.setattr(_PhotosOutOfItems, "items", spy)
+    def all_at_once(bundle):
+        raise AssertionError("items() and values() read every file at once")
+
+    monkeypatch.setattr(FileBundle, "__getitem__", spy)
+    monkeypatch.setattr(FileBundle, "items", all_at_once)
+    monkeypatch.setattr(FileBundle, "values", all_at_once)
     sso, server = FakeSso(), FakeLfs()
     repo = FakeRepo(branches={"dev": {".gitattributes": GITATTRIBUTES}})
     bad = _photo_kit() | {f"07_fig_setup/fig_setup_{NAME}.JPG": b"not a photo"}
@@ -396,8 +402,9 @@ async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
         assert {"message": "not a JPG image"}.items() <= r.json()["issues"][0].items()
         r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
         assert r.status_code == 201, r.text
-    # The curve check never got the photos through items().
-    assert seen and not any("fig_" in p for paths in seen for p in paths)
+    # The checker read each photo once, on its own, in both requests.
+    photos = Counter(p for p in reads if "fig_" in p)
+    assert len(photos) == 2 and set(photos.values()) == {2}
     assert list(tmp_path.iterdir()) == []
 
 
@@ -413,13 +420,31 @@ async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-async def test_the_upload_limits_are_settings():
+@pytest.mark.parametrize(
+    "limit, message",
+    [
+        ({"contributions_max_total_bytes": 10}, "Upload too large"),
+        ({"contributions_max_files": 0}, "Too many files"),
+    ],
+)
+async def test_the_upload_limits_are_settings(limit, message):
     app = FastAPI()
-    app.include_router(
-        contribution_routes(_settings(contributions_max_total_bytes=10), None, None)
-    )
+    app.include_router(contribution_routes(_settings(**limit), None, None))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:
         r = await c.post("/validate", files=_files({"a.csv": b"12345678901"}))
-    assert r.status_code == 400 and "Upload too large" in r.json()["detail"]
+    assert r.status_code == 400 and message in r.json()["detail"]
+
+
+async def test_the_limits_route_gives_the_settings():
+    """The Submit page shows these limits and refuses a file over them."""
+    values = {
+        "contributions_max_files": 7,
+        "contributions_max_file_bytes": 1000,
+        "contributions_max_total_bytes": 5000,
+    }
+    async with _client(**values) as c:
+        r = await c.get("/limits")
+    assert r.status_code == 200
+    assert r.json() == {"max_files": 7, "max_file_bytes": 1000, "max_total_bytes": 5000}

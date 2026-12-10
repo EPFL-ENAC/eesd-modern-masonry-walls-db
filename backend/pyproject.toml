@@ -26,8 +26,8 @@ dev = [
 ]
 
 [tool.uv.sources]
-enacit4r-contrib = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib", rev = "6e98c1e69d50d798e63789af326860e3ca86da2d" }
-mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", rev = "1eedb7c1581dedca06de5974e8dccc177f80c877", subdirectory = "tools" }
+enacit4r-contrib = { git = "https://github.com/EPFL-ENAC/enacit4r-contrib", tag = "0.8.1" }
+mmw-data = { git = "https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data", tag = "tools-0.4.1", subdirectory = "tools" }
 
 [build-system]
 requires = ["hatchling"]
@@ -46,9 +46,3 @@ select = ["E", "W", "F", "I"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-
-[tool.uv]
-# mmw-data pins its own enacit4r-contrib tag; uv takes one source per package.
-override-dependencies = [
-  "enacit4r-contrib[github] @ git+https://github.com/EPFL-ENAC/enacit4r-contrib@6e98c1e69d50d798e63789af326860e3ca86da2d",
-]

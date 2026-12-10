@@ -21,7 +21,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       # The dataset lives in EPFL-ENAC/eesd-modern-masonry-walls-data.
-      - run: SKIP_LFS=1 DATA_REF=feat/data-76-columns bash scripts/fetch-data.sh
+      - run: SKIP_LFS=1 DATA_REF=dev bash scripts/fetch-data.sh
       - run: npm run convert
       - run: npm run type-check
       - run: npm run lint

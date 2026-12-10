@@ -3,7 +3,7 @@ Dynaconf settings, read from the environment (and secrets/.env in dev)
 """
 
 from dynaconf import Dynaconf, Validator
-from enacit4r_contrib.bundle import MAX_FILE_BYTES, MAX_TOTAL_BYTES
+from enacit4r_contrib.bundle import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES
 
 settings = Dynaconf(
     envvar_prefix=False,
@@ -19,6 +19,7 @@ settings = Dynaconf(
         ),
         Validator("contributions_reviewers", default=""),  # comma-separated logins
         Validator("contributions_max_open", default=25, cast=int),
+        Validator("contributions_max_files", default=MAX_FILES, cast=int),
         # Upload limits in bytes: one file or archive, and all files. The files
         # stay on disk (TMPDIR), so these bound the disk, not the memory.
         Validator("contributions_max_file_bytes", default=MAX_FILE_BYTES, cast=int),
