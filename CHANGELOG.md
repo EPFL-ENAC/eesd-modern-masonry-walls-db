@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **submit:** show progress while the submission is sent ([565569d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/565569db8755ebbc7fb22e899a5cc1ff7dc05782))
+
 ## [0.4.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.3.2...v0.4.0) (2026-12-10)
 
 
