@@ -17,6 +17,9 @@ use crate::photos::Error;
 use crate::upload::fnmatch;
 
 const MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
+/// One wait before an upload is tried again. The tests shorten it.
+const RETRY_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 const MAX_UPLOADS: usize = 4;
 const BATCH: usize = 20; // objects per batch request: fresh credentials for each group
 const CHUNK: usize = 1 << 20;
@@ -162,9 +165,35 @@ impl LfsStore {
         Ok(())
     }
 
+    /// Uploads and verifies one object. The upload and the verify are safe to
+    /// repeat, so a server error (5xx) or a failed connection is tried again:
+    /// 3 more times, after 1, 4 and 9 waits. git-lfs retries in the same way.
     async fn one(
         &self,
         obj: Value,
+        objects: &[(String, PathBuf, u64)],
+        token: &str,
+    ) -> Result<(), Error> {
+        let mut attempt = 0u32;
+        loop {
+            let e = match self.once(&obj, objects, token).await {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            attempt += 1;
+            let again = e.downcast_ref::<reqwest::Error>().is_some()
+                || e.to_string().contains(" answered 5");
+            if !again || attempt > 3 {
+                return Err(e);
+            }
+            eprintln!("LFS: {e}, try {attempt} of 3 again");
+            tokio::time::sleep(RETRY_WAIT * attempt * attempt).await;
+        }
+    }
+
+    async fn once(
+        &self,
+        obj: &Value,
         objects: &[(String, PathBuf, u64)],
         token: &str,
     ) -> Result<(), Error> {
@@ -261,6 +290,8 @@ pub(crate) mod tests {
         /// (oid, Authorization sent, Content-Length, chunked, sha256 ok)
         pub(crate) puts: Vec<(String, bool, Option<String>, bool, bool)>,
         verified: Vec<String>,
+        /// The number of next verify calls that answer 503.
+        pub(crate) verify_faults: usize,
     }
 
     pub(crate) type Shared = Arc<Mutex<Seen>>;
@@ -317,7 +348,13 @@ pub(crate) mod tests {
             .route(
                 "/verify",
                 post(|State(s): State<Shared>, Json(body): Json<Value>| async move {
-                    s.lock().unwrap().verified.push(body["oid"].as_str().unwrap().into());
+                    let mut s = s.lock().unwrap();
+                    if s.verify_faults > 0 {
+                        s.verify_faults -= 1;
+                        return axum::http::StatusCode::SERVICE_UNAVAILABLE;
+                    }
+                    s.verified.push(body["oid"].as_str().unwrap().into());
+                    axum::http::StatusCode::OK
                 }),
             )
             .with_state(seen.clone());
@@ -370,6 +407,44 @@ pub(crate) mod tests {
         }
         let without = s.puts.iter().filter(|p| !p.1).count();
         assert_eq!(without, 12, "10 + 2 odd objects went to another host");
+    }
+
+    async fn store_one(faults: usize) -> (Result<(), String>, Shared) {
+        let (base, seen) = fake().await;
+        seen.lock().unwrap().verify_faults = faults;
+        let store = LfsStore {
+            url: format!("{base}/lfs"),
+            token_url: format!("{base}/token"),
+            client_id: "id".into(),
+            client_secret: "s".into(),
+            client: reqwest::Client::new(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a");
+        std::fs::write(&local, b"photo").unwrap();
+        let files = vec![("submissions/x/07_fig_setup/a.jpg".to_string(), local)];
+        let pats = patterns("submissions/**/*.jpg filter=lfs\n");
+        let out = store.store(files, &pats).await;
+        (out.map(|_| ()).map_err(|e| e.to_string()), seen)
+    }
+
+    #[tokio::test]
+    async fn a_server_error_is_tried_again() {
+        // 3 verify calls answer 503, the 4th passes: the object is sent 4 times.
+        let (out, seen) = store_one(3).await;
+        assert_eq!(out, Ok(()));
+        let s = seen.lock().unwrap();
+        assert_eq!((s.puts.len(), s.verified.len()), (4, 1));
+    }
+
+    #[tokio::test]
+    async fn a_server_error_that_stays_stops_the_upload() {
+        let (out, seen) = store_one(9).await;
+        assert_eq!(
+            out,
+            Err("LFS verify answered 503 Service Unavailable".into())
+        );
+        assert_eq!(seen.lock().unwrap().puts.len(), 4, "1 try and 3 more");
     }
 
     #[test]
