@@ -297,25 +297,34 @@ def post(port: int, route: str, path: Path, form: str) -> tuple[int, str]:
     data = CONTRIBUTOR if route == "contributions" else None
     try:
         with httpx.Client(timeout=1800) as c:
-            r = c.post(f"http://127.0.0.1:{port}/{route}", data=data, files=files)
+            url = f"http://127.0.0.1:{port}"
+            r = c.post(f"{url}/{route}", data=data, files=files)
+            # The Rust server answers 202 with a job: wait for its answer.
+            job = r.json().get("job") if r.status_code == 202 else None
+            while job and r.is_success and r.json().get("state") != "done":
+                time.sleep(0.2)
+                r = c.get(f"{url}/contributions/jobs/{job}")
     except httpx.HTTPError as e:
         return 0, f"{type(e).__name__}: connection lost"
     finally:
         for _, (_, f, *_) in files:
             f.close()
+    status = r.status_code
     try:
         body = r.json()
     except ValueError:
-        return r.status_code, r.text[:200]
+        return status, r.text[:200]
+    if body.get("state") == "done":
+        status, body = body["status"], body["result"]
     if "id" in body:
-        return r.status_code, f"id {body['id']}"
+        return status, f"id {body['id']}"
     if "detail" in body:
-        return r.status_code, str(body["detail"])[:200]
+        return status, str(body["detail"])[:200]
     errors = [i for i in body.get("issues", []) if i.get("severity") == "error"]
     if errors:
         i = errors[0]
-        return r.status_code, f"{len(errors)} errors: {i.get('file')}: {i['message']}"
-    return r.status_code, f"valid={body.get('valid')}, {len(body['issues'])} warnings"
+        return status, f"{len(errors)} errors: {i.get('file')}: {i['message']}"
+    return status, f"valid={body.get('valid')}, {len(body['issues'])} warnings"
 
 
 def server_env(env: dict, host: str) -> dict:
