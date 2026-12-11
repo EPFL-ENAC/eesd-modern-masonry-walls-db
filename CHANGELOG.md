@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **backend:** keep a valid upload of /validate for /contributions ([bcff1cf](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/bcff1cf9f473ce505f187a5b89496169c2ee6b56))
+* **submit:** upload the files once ([a8d7499](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/a8d7499aac648ab68795c180fa0ccce146d1c890))
+* **submit:** upload the files once ([83563dc](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/83563dc5d3574ea6b617fc8a7dd4abbe463e9e56))
+
 ## [0.6.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 
