@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.6.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **about:** acknowledgements from the EESD laboratory ([ae3d7b9](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/ae3d7b9fe23d2918c40d45de01b8c9dd0bc0ea16))
+* **about:** acknowledgements from the EESD laboratory ([6232fe4](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/6232fe42bf0f485ac29c3850218058aa75b7eac0))
+* **backend-rs:** a contribution is a job, as the library with background=True ([1fb5526](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/1fb5526bcca7fa77dc22602c0bcd34c6f25dd88d))
+* **backend-rs:** port the contribution import to Rust, to measure it ([13d29b3](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/13d29b391ae8437565fefcf768c5a9a4b507a0d1))
+* **backend-rs:** port the GitHub side of a contribution to Rust ([034d431](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/034d431c4da691475922d5d2b081da590bf8a57b))
+* **backend-rs:** port the submission validator of mmw-data 0.4.1 ([f554178](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/f55417861be89d0901d54afceeeba5638becdfcf))
+* **backend-rs:** Rust port of the backend, built as a second image ([b665706](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/b6657066b2712ecc527d5a2b93e522c1be510059))
+* **backend-rs:** serve the routes of the Python backend ([e96670f](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/e96670fa871b0c4335cd4ec13fc33e758ec55eaf))
+* **backend:** decode photos at a reduced size, mmw-data with references ([87c9ef4](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/87c9ef4067c22cdeadca84d4f73879fa5cdabe95))
+* **backend:** keep contribution files on disk, one photo in memory at a time ([9ba9dda](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/9ba9dda185cf3e37356c10dd53e98042f81032e8))
+* **backend:** keep contribution files on disk, one photo in memory at a time ([b27cecb](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/b27cecb398d782456f12313e89576d3c271735c0))
+* **backend:** make the Rust service the only backend ([3a37bc0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/3a37bc00afab0611a168c6f86fd6bff13e19554a))
+* **backend:** make the Rust service the only backend ([45045b0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/45045b0d383a72a498f1bdb2ff872be9424f7052))
+* **backend:** mmw-data reads one file at a time, no uv override ([719d59f](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/719d59fea82282545c0f74eb5c7da2b0d63a4d09))
+* **backend:** run a submission as a job that the Submit page polls ([93cec1e](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/93cec1e8c80cd17d71fe2f11e0b98723ec560a6c))
+* **frontend:** references file in the starter kit, Reference may be empty ([d3850d8](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/d3850d8a29e8068a568523ae7d7433fea900f38c))
+* **submit:** poll a submission that the server runs as a job ([04fd617](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/04fd61743e9a61d181cdcec62c56f5f9ce0dd1a2))
+* **submit:** run a submission as a job that the page polls ([0446130](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/044613010fdfbc7a4d35319477a53c94e1249fe7))
+* **submit:** upload progress, and the upload limits from the server ([cd6300a](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/cd6300a94b478282f35a56dfca752b622e99a2c6))
+* **submit:** upload progress, and the upload limits from the server ([198ac32](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/198ac320220c8ad8ae69e134d17e7fcce1da675b))
+* the 76-column dataset without N, mmw-data 0.4.0 ([75d8725](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/75d872509b86287cd2a553fa029760d3eb4dcd97))
+
+
+### Bug Fixes
+
+* **backend-rs:** a setting name matches in any case, as in dynaconf ([9f40ea4](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/9f40ea49060928d8231dfc907edcf54128ab40d4))
+* **backend-rs:** file cap, 405 body and unsafe path text as Python ([3d73f53](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/3d73f53cb6384906a32c7af80513980e84e8f49a))
+* **backend-rs:** read the rest of a body over the limit before the 413 ([0b78c2f](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/0b78c2f754b9509132d5b94e6b57015fd2231538))
+* **backend-rs:** refuse an LFS pointer size over 4300 digits, as Python ([5ff3ff5](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/5ff3ff515bbd4a3cb21bfc000f74176752689a8c))
+* **backend-rs:** the benchmark waits for the job of a contribution ([6d182f8](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/6d182f8b0e931f3cf2446929803aee8fc514237b))
+* **backend-rs:** try an LFS upload again after a server error ([fdd8d93](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/fdd8d93594afb345b8150a7a29e3559a3162f04a))
+* **backend-rs:** try an LFS upload again after a server error ([276afb3](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/276afb39946b454d804d5f0dc80e47b4a827ab03))
+* **backend-rs:** writable /tmp in the static image ([2e72255](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/2e722553bc7d330c2214b741d55ed2c2de380cee))
+* **frontend:** say when the server fails a check or a submission ([b2ed3b8](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/b2ed3b89e16bfc2b21823f4b271dc5497f876342))
+* **submit:** no limit of 8 specimens, review request on the data repository ([d58b885](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/d58b885d3bba9fa7b8cbc57a6fa6f7638024705d))
+* **submit:** no limit of 8 specimens, review request on the data repository ([97a6b6d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/97a6b6d5b804d3c180da660e063ec811cc5d8d65))
+* **submit:** own message when the result of a job is not known ([3e4f145](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/3e4f14584a073527235a98114fcb7500eb6886b3))
+
 ## [0.5.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.4.0...v0.5.0) (2026-12-10)
 
 
