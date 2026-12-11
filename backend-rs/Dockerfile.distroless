@@ -1,4 +1,6 @@
-# Build: docker build -t eesd-import:full backend-rs
+# The glibc image. Not the default: on 2026-12-11 its base had 2 HIGH findings
+# with a fix (libc6, libssl3), which fail the Trivy gate of the deploy workflow.
+# Build: docker build -f backend-rs/Dockerfile.distroless -t eesd-import:distroless backend-rs
 FROM rust:1-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends cmake nasm && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
