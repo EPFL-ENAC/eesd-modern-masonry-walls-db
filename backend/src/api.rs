@@ -409,7 +409,7 @@ struct Form {
 
 /// Read the form. A part over a cap is counted, not written: the request is
 /// read to its end, so the client gets the answer, and the contributor fields
-/// are checked first, as Python does.
+/// are checked first, as the former Python backend did.
 async fn spool(
     app: &App,
     form: Result<Multipart, MultipartRejection>,
@@ -421,7 +421,7 @@ async fn spool(
         parts: Vec::new(),
         refused: None,
     };
-    // Python reads a body that is not multipart as an empty form.
+    // A body that is not multipart is an empty form.
     let Ok(mut form) = form else { return Ok(out) };
     let bad = |e: MultipartError| detail(StatusCode::BAD_REQUEST, e.body_text());
     let refuse = |m: String| detail(StatusCode::BAD_REQUEST, m);

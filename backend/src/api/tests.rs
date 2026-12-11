@@ -361,7 +361,7 @@ async fn requests_are_limited() {
         "column": null, "value": null, "severity": "error",
     }]});
     for _ in 0..29 {
-        // No body at all: an empty form, as in Python.
+        // No body at all: an empty form.
         let r = s
             .http
             .post(format!("{}/validate", s.url))
@@ -438,7 +438,7 @@ async fn large_bodies_and_large_files_are_refused() {
     let (status, body) = s.post("/validate", form(&two, &[])).await;
     let detail = "Upload too large (max 150 bytes)";
     assert_eq!((status, body.clone()), (400, json!({"detail": detail})));
-    // The contributor is checked before the files, as Python does.
+    // The contributor is checked before the files.
     let (status, wrong) = s.post("/contributions", form(&two, &[("name", "A")])).await;
     assert_eq!(status, 422);
     assert_eq!(wrong["detail"][0]["loc"], json!(["email"]));
