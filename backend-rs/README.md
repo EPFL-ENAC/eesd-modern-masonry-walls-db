@@ -205,7 +205,8 @@ and a fake raw.githubusercontent.com (`src/api/tests.rs`). No request leaves
 the machine. `tests/data/` holds the files that the tests read: the Database
 CSV in full (one test sends each of its rows to the validator), 6 rows of
 the References CSV, and the curves of one specimen, with 20 rows of its
-force-displacement curve.
+force-displacement curve. `bench/run.py` serves the same folder as the
+reference dataset, unless `--reference` names another one.
 
 `bench/run.py` posts uploads to a server and measures it (see its docstring).
 It serves the same fakes, so no request leaves the machine. It needs Python
