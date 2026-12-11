@@ -200,7 +200,7 @@ const SERVER: Failure = { kind: 'server' }
 function detail(body: Body): string {
   const d = body.detail
   if (typeof d === 'string') return d
-  // FastAPI validation: [{loc: [..., field], msg}]
+  // An invalid contributor: [{loc: [..., field], msg}]
   if (Array.isArray(d)) {
     return d
       .map(

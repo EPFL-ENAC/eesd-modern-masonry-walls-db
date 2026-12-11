@@ -1,9 +1,9 @@
-//! The HTTP routes of the Python backend: `GET /`, `/healthz`, `/limits`,
+//! The HTTP routes of the backend: `GET /`, `/healthz`, `/limits`,
 //! `POST /validate`, `POST /contributions` and `GET /contributions/jobs/{job}`.
 //!
 //! The order of the checks, the status codes and the JSON bodies are those of
-//! `modernmasonrydatabase.contribution_api` and of `enacit4r_contrib.api`
-//! with `background=True`: a contribution that passes the intake is a job.
+//! the former Python backend, which used `enacit4r_contrib.api` with
+//! `background=True`: a contribution that passes the intake is a job.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -67,7 +67,8 @@ pub struct Config {
     /// Where each request makes its temporary folder.
     pub tmp: PathBuf,
     /// Decode each photo once for both web versions (512 px from the 1920 px
-    /// one). The Python backend decodes once per width.
+    /// one). The default decodes once per width, as Pillow did in the former
+    /// Python backend.
     pub decode_once: bool,
 }
 
@@ -408,7 +409,7 @@ struct Form {
 
 /// Read the form. A part over a cap is counted, not written: the request is
 /// read to its end, so the client gets the answer, and the contributor fields
-/// are checked first, as Python does.
+/// are checked first, as the former Python backend did.
 async fn spool(
     app: &App,
     form: Result<Multipart, MultipartRejection>,
@@ -420,7 +421,7 @@ async fn spool(
         parts: Vec::new(),
         refused: None,
     };
-    // Python reads a body that is not multipart as an empty form.
+    // A body that is not multipart is an empty form.
     let Ok(mut form) = form else { return Ok(out) };
     let bad = |e: MultipartError| detail(StatusCode::BAD_REQUEST, e.body_text());
     let refuse = |m: String| detail(StatusCode::BAD_REQUEST, m);

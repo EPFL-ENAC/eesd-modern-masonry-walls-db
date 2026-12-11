@@ -1,6 +1,6 @@
 //! The routes over HTTP, against a fake GitHub, a fake LFS server and a fake
-//! raw.githubusercontent.com. The cases are those of the Python backend's
-//! `tests/test_contribution_api.py`.
+//! raw.githubusercontent.com. The cases come from the tests of the former
+//! Python backend (`tests/test_contribution_api.py`, branch `python-backend`).
 
 use super::*;
 use crate::validate::tests::{Kit, NAME, col, data, example, kit, starter};
@@ -361,7 +361,7 @@ async fn requests_are_limited() {
         "column": null, "value": null, "severity": "error",
     }]});
     for _ in 0..29 {
-        // No body at all: an empty form, as in Python.
+        // No body at all: an empty form.
         let r = s
             .http
             .post(format!("{}/validate", s.url))
@@ -438,7 +438,7 @@ async fn large_bodies_and_large_files_are_refused() {
     let (status, body) = s.post("/validate", form(&two, &[])).await;
     let detail = "Upload too large (max 150 bytes)";
     assert_eq!((status, body.clone()), (400, json!({"detail": detail})));
-    // The contributor is checked before the files, as Python does.
+    // The contributor is checked before the files.
     let (status, wrong) = s.post("/contributions", form(&two, &[("name", "A")])).await;
     assert_eq!(status, 422);
     assert_eq!(wrong["detail"][0]["loc"], json!(["email"]));
@@ -654,7 +654,7 @@ async fn a_job_that_panics_is_done_with_502_and_a_job_expires() {
 }
 
 /// The `detail` of pydantic 2 for the same input (`e.json(include_url=False)`
-/// in the Python backend's image).
+/// in the image of the former Python backend).
 #[test]
 fn contributor_errors_are_those_of_pydantic() {
     let from = |pairs: &[(&str, &str)]| {

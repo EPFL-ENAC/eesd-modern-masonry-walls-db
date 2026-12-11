@@ -550,7 +550,7 @@ impl GitHub {
     /// no ref. Return `parent` when there is nothing to write.
     ///
     /// Each tree request is sent when its batch is full, so at most one batch
-    /// of text is in memory. Python builds all the batches first.
+    /// of text is in memory. `enacit4r_contrib` builds all the batches first.
     pub async fn commit_tree(
         &self,
         parent: &str,

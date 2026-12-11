@@ -6,7 +6,8 @@
       "changelog-path": "CHANGELOG.md",
       "include-component-in-tag": false,
       "extra-files": [
-        { "type": "toml", "path": "backend/pyproject.toml", "jsonpath": "$.project.version" },
+        { "type": "toml", "path": "backend/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "backend/Cargo.lock", "jsonpath": "$.package[?(@.name.value=='eesd-import')].version" },
         { "type": "json", "path": "frontend/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "frontend/package-lock.json", "jsonpath": "$.version" },
         { "type": "json", "path": "frontend/package-lock.json", "jsonpath": "$.packages[''].version" }

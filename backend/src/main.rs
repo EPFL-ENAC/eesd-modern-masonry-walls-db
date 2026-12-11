@@ -1,12 +1,10 @@
-//! The contribution API of the EESD site, in Rust: an experiment to measure
-//! memory, time and image size against the Python backend (see README.md).
+//! The backend of the EESD site: the contribution API (see README.md).
 //!
 //!     eesd-import [PORT]
 //!     eesd-import validate FOLDER DATASET.csv [REFERENCES.csv]
 //!     eesd-import web PHOTO WIDTH OUT.webp
 //!
-//! The settings come from the environment, with the names of the Python
-//! backend (`modernmasonrydatabase/config.py`), in upper case.
+//! The settings come from the environment (see README.md).
 
 mod api;
 mod github;
@@ -27,8 +25,8 @@ fn stop(message: String) -> ! {
 }
 
 /// The value of a setting; an empty one counts as not set. The name matches
-/// in any case, as in the Python backend (dynaconf): `github_token` is
-/// `GITHUB_TOKEN`.
+/// in any case, as in the former Python backend (dynaconf): `github_token`
+/// is `GITHUB_TOKEN`.
 fn var(key: &str) -> Option<String> {
     let named = |(name, _): &(std::ffi::OsString, _)| {
         name.to_str().is_some_and(|n| n.eq_ignore_ascii_case(key))
@@ -89,7 +87,8 @@ fn lfs() -> Option<lfs::LfsStore> {
             "LFS_TOKEN_URL",
             "https://enac-it-sso2.epfl.ch/realms/EPFL/protocol/openid-connect/token",
         ),
-        // HTTP/1.1 only, as the Python client (httpx without `http2=True`).
+        // HTTP/1.1 only, as the client of the former Python backend. Over
+        // HTTP/2, git-lfs downloads from ENAC-IT's LFS server break.
         client: reqwest::Client::builder()
             .http1_only()
             .timeout(Duration::from_secs(600))
@@ -147,8 +146,7 @@ async fn main() {
             max_total_bytes: number("CONTRIBUTIONS_MAX_TOTAL_BYTES", defaults.max_total_bytes),
         },
         lfs: lfs(),
-        // Not a setting of the Python backend: the benchmark and the tests
-        // read the dataset from a local stub.
+        // The benchmark and the tests read the dataset from a local stub.
         raw_url: text("GITHUB_RAW_URL", "https://raw.githubusercontent.com"),
         dataset_ttl: Duration::from_secs(600),
         // TMPDIR, else /tmp.

@@ -22,11 +22,10 @@ pre-commit:
       run: npx --no -- prettier --write --ignore-unknown {staged_files}
       stage_fixed: true
 
-    - name: backend-pre-commit
-      glob: "backend/**/*"
+    - name: backend-fmt
+      glob: "backend/**/*.rs"
       root: "backend/"
-      run: uv run pre-commit run --files {staged_files}
-      stage_fixed: true
+      run: cargo fmt --check
 
 pre-push:
   parallel: true
@@ -39,6 +38,9 @@ pre-push:
         || { echo "No dataset here: run 'make data' first (it fetches eesd-modern-masonry-walls-data)."; exit 1; };
         npm run type-check
 
-    - name: backend-pre-commit-all
+    # Here and not in pre-commit: the first run compiles the C libraries,
+    # which takes minutes. The next runs take seconds.
+    - name: backend-clippy
+      glob: "backend/**/*"
       root: "backend/"
-      run: uv run pre-commit run --all-files
+      run: cargo clippy --locked --all-targets -- -D warnings
