@@ -31,7 +31,9 @@ export type Failure =
   | { kind: 'server' }
   | { kind: 'lost' }
   | { kind: 'unknown' }
-export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[] } | Failure
+// `upload`: the ticket of the files that the server keeps after a valid check.
+// A submission sends it in place of the files (see submit()).
+export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[]; upload?: string } | Failure
 export type SubmitResult =
   | { kind: 'ok'; id: string; url: string; issues: Issue[] }
   | { kind: 'issues'; issues: Issue[] }
@@ -109,6 +111,7 @@ type Body = {
   issues?: Issue[]
   id?: string
   url?: string
+  upload?: unknown
   detail?: unknown
   job?: unknown
 }
@@ -221,8 +224,10 @@ export async function validate(files: PickedFile[], onProgress?: Progress): Prom
   const r = await post('/validate', form(files), onProgress)
   if (!r) return SERVER
   const { status, body } = r
-  if (status === 200) return { kind: 'ok', valid: !!body.valid, issues: body.issues ?? [] }
-  return failure(status, body)
+  if (status !== 200) return failure(status, body)
+  const result: CheckResult = { kind: 'ok', valid: !!body.valid, issues: body.issues ?? [] }
+  if (typeof body.upload === 'string') result.upload = body.upload
+  return result
 }
 
 /** The result of a submission, from the answer of the server. */
@@ -292,24 +297,31 @@ async function poll(
  * Sends a submission. The server answers with the result, or with a job (202)
  * that this function polls until it is done: the result is the same.
  * The signal stops the poll (the upload continues).
+ * With the ticket of a check, the request holds the ticket and no file. When
+ * the server no longer has the files (409), the files are sent as without a
+ * ticket.
  */
 export async function submit(
   files: PickedFile[],
   contributor: Contributor,
   onProgress?: Progress,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  ticket?: string
 ): Promise<SubmitResult> {
   // The last upload progress, given again with each job state.
   let bytes = 0
-  const r = await post(
-    '/contributions',
-    form(files, contributor),
-    onProgress &&
-      ((sent, total) => {
-        bytes = total
-        onProgress(sent, total)
-      })
-  )
+  let r = ticket ? await post('/contributions', form([], { ...contributor, upload: ticket })) : null
+  if (!ticket || r?.status === 409) {
+    r = await post(
+      '/contributions',
+      form(files, contributor),
+      onProgress &&
+        ((sent, total) => {
+          bytes = total
+          onProgress(sent, total)
+        })
+    )
+  }
   if (r?.status === 202 && typeof r.body.job === 'string') {
     return poll(r.body.job, (state) => onProgress?.(bytes, bytes, state), signal)
   }

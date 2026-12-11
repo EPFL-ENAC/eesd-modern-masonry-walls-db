@@ -178,6 +178,18 @@ impl Site {
         body["job"].as_str().unwrap().to_string()
     }
 
+    /// `POST /validate` of a valid bundle: the body without `upload`, and the
+    /// ticket (16 random bytes in URL-safe base64).
+    async fn checked(&self, bundle: &Kit) -> (Value, String) {
+        let (status, mut body) = self.post("/validate", form(bundle, &[])).await;
+        assert_eq!(status, 200, "{body}");
+        let ticket = body.as_object_mut().unwrap().remove("upload");
+        let ticket = ticket.expect("a ticket").as_str().unwrap().to_string();
+        let safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        assert!(ticket.len() == 22 && ticket.chars().all(safe), "{ticket}");
+        (body, ticket)
+    }
+
     /// The number of temporary folders that exist.
     fn folders(&self) -> usize {
         std::fs::read_dir(self.tmp.path()).unwrap().count()
@@ -212,11 +224,8 @@ fn messages(body: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn a_valid_submission_opens_a_pull_request() {
     let s = site(false, |_| {}).await;
-    let (status, body) = s.post("/validate", form(&starter(), &[])).await;
-    assert_eq!(
-        (status, &body),
-        (200, &json!({"valid": true, "issues": []}))
-    );
+    let (body, _) = s.checked(&starter()).await;
+    assert_eq!(body, json!({"valid": true, "issues": []}));
     assert_eq!(s.writes(), [""; 0]);
 
     // Without Git LFS, a photo is skipped with a warning and not committed.
@@ -304,11 +313,8 @@ async fn photos_go_to_lfs_and_the_commit_holds_pointers() {
         format!("10_fig_cracks/fig_cracks_{NAME}.png"),
         png.into_inner(),
     );
-    let (status, body) = s.post("/validate", form(&bundle, &[])).await;
-    assert_eq!(
-        (status, &body),
-        (200, &json!({"valid": true, "issues": []}))
-    );
+    let (body, _) = s.checked(&bundle).await;
+    assert_eq!(body, json!({"valid": true, "issues": []}));
 
     let (status, body) = s.contribute(form(&bundle, &ADA)).await;
     assert_eq!(status, 201, "{body}");
@@ -651,6 +657,163 @@ async fn a_job_that_panics_is_done_with_502_and_a_job_expires() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(jobs.get(&id).is_none(), "a job past its time to live");
+}
+
+// ---- The kept uploads ----
+
+/// The form of a contribution that sends a ticket in place of the files.
+fn with_ticket(ticket: &str, fields: &[(&str, &str)]) -> Upload {
+    form(&Kit::new(), fields).text("upload", ticket.to_string())
+}
+
+fn gone() -> Value {
+    json!({"detail": "The checked files are no longer on the server. Send them again."})
+}
+
+#[tokio::test]
+async fn validate_keeps_a_valid_upload_and_its_ticket_submits_it_once() {
+    let s = site(false, |_| {}).await;
+    // An invalid upload: no ticket, and nothing is kept.
+    let mut row = example();
+    row[col("N_id")] = "999".into();
+    let (status, body) = s.post("/validate", form(&kit(&[row]), &[])).await;
+    assert_eq!((status, &body["valid"]), (200, &json!(false)));
+    assert!(body.get("upload").is_none(), "{body}");
+    assert_eq!(s.folders(), 0);
+
+    // A valid upload with a warning of the intake (the photo, without Git
+    // LFS) and one of the validator (the new value).
+    let mut row = example();
+    row[col("Unit type")] = "XYZ".into();
+    let mut bundle = kit(&[row]);
+    let photo = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    bundle.insert(photo, b"\xff\xd8".to_vec());
+    let (report, ticket) = s.checked(&bundle).await;
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["issues"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(s.folders(), 1, "the folder of the upload is kept");
+
+    // Refused before the ticket is used: the files stay.
+    let (status, wrong) = s
+        .post("/contributions", with_ticket(&ticket, &[("name", "A")]))
+        .await;
+    assert_eq!(status, 422);
+    assert_eq!(wrong["detail"][0]["loc"], json!(["email"]));
+    let both = form(&starter(), &ADA).text("upload", ticket.clone());
+    let detail = json!({"detail": "Send 'upload' or 'files', not both"});
+    assert_eq!(s.post("/contributions", both).await, (400, detail));
+    assert_eq!(s.folders(), 1);
+    assert_eq!(s.writes(), [""; 0]);
+
+    // The answers are those of the same files in the request.
+    let (status, body) = s.post("/contributions", with_ticket(&ticket, &ADA)).await;
+    let job = body["job"].as_str().unwrap().to_string();
+    assert_eq!(
+        (status, &body),
+        (202, &json!({"job": job, "state": "queued"}))
+    );
+    let (status, kept) = s.done(&job).await;
+    assert_eq!(status, 201, "{kept}");
+    assert_eq!(s.folders(), 0, "the job removed the kept folder");
+    let files = s.committed();
+    let (status, sent) = s.contribute(form(&bundle, &ADA)).await;
+    assert_eq!(status, 201, "{sent}");
+    let id = kept["id"].as_str().unwrap();
+    assert!(id.contains("-ada-tester-"), "{id}");
+    assert_ne!(kept["id"], sent["id"]);
+    let created = |issues: &Value, id: &Value| json!({"valid": true, "issues": issues, "id": id, "url": PULL_URL});
+    assert_eq!(kept, created(&report["issues"], &kept["id"]));
+    assert_eq!(sent, created(&report["issues"], &sent["id"]));
+    // The same files in the two commits, each under its own id.
+    let relative = |id: &Value| {
+        let prefix = format!("submissions/{}/", id.as_str().unwrap());
+        let all = s.committed();
+        let own = all.into_iter().filter(|(p, _)| p.starts_with(&prefix));
+        own.map(|(p, text)| (p[prefix.len()..].to_string(), text))
+            .collect::<HashMap<_, _>>()
+    };
+    assert_eq!(files.len(), bundle.len() - 1);
+    assert_eq!(relative(&kept["id"]), relative(&sent["id"]));
+
+    // A ticket works once.
+    let again = s.post("/contributions", with_ticket(&ticket, &ADA)).await;
+    assert_eq!(again, (409, gone()));
+}
+
+#[tokio::test]
+async fn an_unknown_ticket_is_409_and_does_not_count_as_an_attempt() {
+    let s = site(false, |_| {}).await;
+    for ticket in ["", "nope", "AAAAAAAAAAAAAAAAAAAAAA"] {
+        let unknown = s.post("/contributions", with_ticket(ticket, &ADA)).await;
+        assert_eq!(unknown, (409, gone()));
+    }
+    assert_eq!(s.folders(), 0);
+    // A contribution with a ticket counts as one with files: 10 pass, then
+    // the client is over 10 an hour. The 3 refused ones did not count.
+    for _ in 0..5 {
+        let (_, ticket) = s.checked(&starter()).await;
+        assert_eq!(s.contribute(with_ticket(&ticket, &ADA)).await.0, 201);
+        assert_eq!(s.contribute(form(&starter(), &ADA)).await.0, 201);
+    }
+    // Over the limit, the ticket is not used: the files stay.
+    let (_, ticket) = s.checked(&starter()).await;
+    let (status, body) = s.post("/contributions", with_ticket(&ticket, &ADA)).await;
+    let detail = "Too many contributions from you. Try again later.";
+    assert_eq!((status, body), (429, json!({"detail": detail})));
+    assert_eq!(s.folders(), 1);
+}
+
+#[tokio::test]
+async fn a_third_kept_upload_removes_the_oldest_and_a_failed_job_removes_its_folder() {
+    let s = site(false, |_| {}).await;
+    let (_, first) = s.checked(&starter()).await;
+    let (_, second) = s.checked(&starter()).await;
+    assert_eq!(s.folders(), 2);
+    let (_, third) = s.checked(&starter()).await;
+    assert_eq!(s.folders(), 2, "the folder of the oldest upload is removed");
+    let evicted = s.post("/contributions", with_ticket(&first, &ADA)).await;
+    assert_eq!(evicted, (409, gone()));
+    assert_eq!(s.contribute(with_ticket(&third, &ADA)).await.0, 201);
+    assert_eq!(s.folders(), 1);
+
+    // GitHub refuses the branch: the job fails and removes the kept folder.
+    let refused = json!({"message": "Validation Failed"});
+    s.github.lock().unwrap().faults = vec![("/git/refs", 422, vec![], refused)];
+    let (status, body) = s.contribute(with_ticket(&second, &ADA)).await;
+    let detail = "Could not open the review request. Nothing was submitted.";
+    assert_eq!((status, body), (502, json!({"detail": detail})));
+    assert_eq!(s.folders(), 0);
+}
+
+#[tokio::test]
+async fn a_kept_upload_expires_and_its_folder_is_removed() {
+    let keep = |uploads: &Arc<Uploads>| {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_path_buf();
+        (uploads.keep(dir, Vec::new(), Vec::new()), folder)
+    };
+    // Within the time to live, the ticket gives the upload, once.
+    let uploads = Uploads::new(UPLOAD_TTL);
+    assert_eq!(UPLOAD_TTL, Duration::from_secs(30 * 60));
+    let (ticket, folder) = keep(&uploads);
+    let kept = uploads.take(&ticket).expect("a kept upload");
+    assert_eq!(kept.dir.path(), folder);
+    assert!(folder.exists() && uploads.take(&ticket).is_none());
+
+    // Past it, the ticket is unknown and the folder is removed.
+    let uploads = Uploads::new(Duration::ZERO);
+    let (ticket, folder) = keep(&uploads);
+    assert!(uploads.take(&ticket).is_none(), "an upload past its time");
+    assert!(!folder.exists());
+    // Also when no request comes: the task of the upload removes it.
+    let (_, folder) = keep(&uploads);
+    let removed = async {
+        while folder.exists() {
+            tokio::task::yield_now().await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(10), removed).await;
+    assert!(waited.is_ok(), "the folder of an expired upload stays");
 }
 
 /// The `detail` of pydantic 2 for the same input (`e.json(include_url=False)`
