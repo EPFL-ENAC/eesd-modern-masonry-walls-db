@@ -151,11 +151,13 @@ describe('committed JSON', () => {
     expect(() => convert(dir)).toThrow(/specimen 1: unknown reference "Nobody \(2099\)"/)
   })
 
-  it('has 236 specimens, 76 fields and 33 references', () => {
+  // The dataset grows with each ingested contribution: the test pins the floor.
+  it('has specimens numbered from 1 without a gap, 76 fields and its references', () => {
     // Nref 34 and 35 have nothing but their number.
-    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 236 }, (_, i) => i + 1))
+    expect(specimens.length).toBeGreaterThanOrEqual(236)
+    expect(specimens.map((s) => s.id)).toEqual(specimens.map((_, i) => i + 1))
     expect(fields).toHaveLength(76)
-    expect(references).toHaveLength(33)
+    expect(references.length).toBeGreaterThanOrEqual(33)
     expect(references.find((r) => r.nref === 31)?.citation).toBeNull()
   })
 
