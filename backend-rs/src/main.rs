@@ -26,9 +26,15 @@ fn stop(message: String) -> ! {
     std::process::exit(2)
 }
 
-/// The value of a setting; an empty one counts as not set.
+/// The value of a setting; an empty one counts as not set. The name matches
+/// in any case, as in the Python backend (dynaconf): `github_token` is
+/// `GITHUB_TOKEN`.
 fn var(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.is_empty())
+    let named = |(name, _): &(std::ffi::OsString, _)| {
+        name.to_str().is_some_and(|n| n.eq_ignore_ascii_case(key))
+    };
+    let (_, value) = std::env::vars_os().find(named)?;
+    value.into_string().ok().filter(|v| !v.is_empty())
 }
 
 fn text(key: &str, default: &str) -> String {
