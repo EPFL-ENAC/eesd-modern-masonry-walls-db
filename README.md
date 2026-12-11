@@ -19,15 +19,19 @@ The site is a static Quasar app (`frontend/`) styled with the
 in [`frontend/vendor/epfl-design-system/`](frontend/vendor/epfl-design-system/README.md).
 Its fonts come from `enac-it-fonts.epfl.ch`, which serves `*.epfl.ch` sites, and
 `localhost` from the EPFL network or VPN. The dataset lives in a separate
-repository, [EPFL-ENAC/eesd-modern-masonry-walls-data](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data). Only the Submit page calls the backend (`backend/`,
-FastAPI), to check and send a contribution.
+repository, [EPFL-ENAC/eesd-modern-masonry-walls-data](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data). Only the Submit page calls the backend
+([`backend/`](backend/README.md), a Rust service), to check and send a
+contribution. The former Python backend is on the branch `python-backend`. Its
+[SWITCH_TO_RUST.md](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/blob/python-backend/SWITCH_TO_RUST.md)
+tells why the project changed.
 
 ## Getting started
 
 You need:
 
 - [Node](https://nodejs.org) 26
-- [uv](https://docs.astral.sh/uv/) for the backend
+- [Rust](https://rustup.rs) (stable) for the backend, with `cmake` and `nasm`:
+  two crates compile C and assembly code
 - [git-lfs](https://git-lfs.com) for the photos of the dataset. `make data`
   sets it to HTTP/1.1 for ENAC-IT's LFS server. Over HTTP/2 its downloads break
   with "LFS: unexpected EOF"
@@ -36,15 +40,15 @@ You need:
 ```bash
 git clone git@github.com:EPFL-ENAC/eesd-modern-masonry-walls-db.git
 cd eesd-modern-masonry-walls-db
-make install         # git hooks, backend and frontend dependencies
+make install         # git hooks, backend crates and frontend dependencies
 make data            # copy the dataset (branch dev) and convert it
 make dev-frontend    # the site on http://localhost:9000 ($FRONTEND_PORT)
 ```
 
 ```bash
-make test            # pytest + vitest (run make data first)
-make lint            # ruff (pre-commit) + ESLint + stylelint
-make dev-all         # also starts the backend on :8000
+make test            # cargo test + vitest (run make data first)
+make lint            # rustfmt and clippy + ESLint + stylelint
+make dev-all         # also starts the backend on :8000 ($BACKEND_PORT)
 ```
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org)
@@ -97,10 +101,12 @@ contributor ── Submit page ──▶ POST /api/validate ──▶ report (er
 3. The data repository checks, reviews and ingests the PR. Its
    [README](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data#readme) tells the curators how.
 
-The validator is the `mmw_data.validate` module of the data repository
-(package `mmw-data` in its `tools/` folder, pinned in `backend/pyproject.toml`).
-It compares the contribution with the dataset at `DATASET_PATH` on
-`CONTRIBUTIONS_BASE`, which it reads from GitHub and keeps for 10 minutes.
+The validator (`backend/src/validate.rs`) is a Rust port of the
+`mmw_data.validate` module of the data repository. The data repository keeps
+the Python module for its CI and its ingest, and
+`backend/bench/diff_validate.py` compares the two. The validator compares the
+contribution with the dataset at `DATASET_PATH` on `CONTRIBUTIONS_BASE`, which
+it reads from GitHub and keeps for 10 minutes.
 
 ### Contributions configuration
 

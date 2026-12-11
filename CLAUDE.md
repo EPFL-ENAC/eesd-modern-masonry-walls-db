@@ -5,8 +5,10 @@ conventions (`it4r-agent-kit`); this file only adds what is specific here.
 
 - The site is static except the Submit page. It calls the backend's contribution
   API (`/api/validate`, `/api/contributions`). A contribution lands as a PR that
-  adds `submissions/<id>/` in the data repository. The validator is
-  `mmw_data.validate` (package `mmw-data` from that repository).
+  adds `submissions/<id>/` in the data repository. The backend (`backend/`,
+  Rust) has its own port of the validator `mmw_data.validate`. The data
+  repository keeps the Python one for its CI and its ingest, and
+  `backend/bench/diff_validate.py` compares them.
 - The dataset lives in EPFL-ENAC/eesd-modern-masonry-walls-data, under `data/`
   (photos in git-lfs). Its CSVs are the master copy (no xlsx). This repository
   holds no dataset. `make data` copies it into `frontend/public/data/` and runs

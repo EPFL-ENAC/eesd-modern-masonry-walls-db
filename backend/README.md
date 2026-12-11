@@ -1,20 +1,24 @@
-# backend-rs: the contribution API in Rust (experiment)
+# Backend: the contribution API
 
-This folder holds an experiment. It is not deployed and nothing calls it.
-It ports the backend (`backend/`, FastAPI) to Rust, to compare the Docker
-image size, the memory and the time with the same requests. It is made to
-take the place of the Python backend in the dev cluster for that comparison:
-see [Deployment](#deployment).
+This folder holds the backend of the site: a Rust service (crate
+`eesd-import`). Only the Submit page calls it. It checks a contribution and
+sends it to the data repository as a pull request.
 
-## What is ported
+Until 2026-12-11 the backend was a Python service (FastAPI, with the library
+`enacit4r-contrib` and the validator `mmw-data`). The project measured the two
+on the dev cluster and kept the Rust one: see [Measurements](#measurements).
+The Python service is on the branch `python-backend`. Its
+[SWITCH_TO_RUST.md](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/blob/python-backend/SWITCH_TO_RUST.md)
+tells why the project changed and how to go back.
 
-The routes, the settings, the order of the checks, the status codes and the
-JSON bodies are those of the Python backend with `enacit4r-contrib`
-(`contribution_router` with `background=True`) and `mmw-data` tools-0.4.1.
+## Routes
+
+The routes are at `/`. The ingress removes `/api` before a request reaches
+the service.
 
 | Route | Answer |
 | --- | --- |
-| `GET /` | `{"name", "version"}` |
+| `GET /` | `{"name", "version"}`: the name and the version of the crate |
 | `GET /healthz` | `{"status": "ok"}` |
 | `GET /limits` | `{"max_files", "max_file_bytes", "max_total_bytes"}` |
 | `POST /validate` | 200 `{"valid", "issues"}` |
@@ -23,38 +27,30 @@ JSON bodies are those of the Python backend with `enacit4r-contrib`
 
 ### Settings
 
-The settings come from the environment. Each name is a name of
-`modernmasonrydatabase/config.py`. The service reads it in any case, as
-dynaconf does: `GITHUB_TOKEN` and `github_token` are the same setting. The
-defaults are the same. An empty value is the same as no value.
+The settings come from the environment only. The
+[README of the repository](../README.md#contributions-configuration) gives the
+meaning and the default of each one. The service reads a name in any case:
+`GITHUB_TOKEN` and `github_token` are the same setting. An empty value is the
+same as no value.
 
-| `config.py` | Environment name |
+| Setting | Default |
 | --- | --- |
-| `root_path` | Not read: the routes are at `/`, and the ingress removes `/api` |
-| `contributions_repo` | `CONTRIBUTIONS_REPO` |
-| `contributions_base` | `CONTRIBUTIONS_BASE` |
-| `dataset_path` | `DATASET_PATH` |
-| `contributions_reviewers` | `CONTRIBUTIONS_REVIEWERS` |
-| `contributions_max_open` | `CONTRIBUTIONS_MAX_OPEN` |
-| `contributions_max_files` | `CONTRIBUTIONS_MAX_FILES` |
-| `contributions_max_file_bytes` | `CONTRIBUTIONS_MAX_FILE_BYTES` |
-| `contributions_max_total_bytes` | `CONTRIBUTIONS_MAX_TOTAL_BYTES` |
-| `github_app_id` | `GITHUB_APP_ID` |
-| `github_app_private_key` | `GITHUB_APP_PRIVATE_KEY` |
-| `github_app_installation_id` | `GITHUB_APP_INSTALLATION_ID` |
-| `github_token` | `GITHUB_TOKEN` |
-| `lfs_url` | `LFS_URL` |
-| `lfs_token_url` | `LFS_TOKEN_URL` |
-| `lfs_client_id` | `LFS_CLIENT_ID` |
-| `lfs_client_secret` | `LFS_CLIENT_SECRET` |
+| `CONTRIBUTIONS_REPO`, `CONTRIBUTIONS_BASE`, `DATASET_PATH`, `CONTRIBUTIONS_REVIEWERS`, `CONTRIBUTIONS_MAX_OPEN` | See the README of the repository |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_TOKEN` | None |
+| `LFS_URL`, `LFS_TOKEN_URL`, `LFS_CLIENT_ID`, `LFS_CLIENT_SECRET` | See the README of the repository |
+| `CONTRIBUTIONS_MAX_FILES` | 5000 files in one upload |
+| `CONTRIBUTIONS_MAX_FILE_BYTES` | 1 GiB for one file, or for one archive before extraction |
+| `CONTRIBUTIONS_MAX_TOTAL_BYTES` | 2 GiB for all files, after extraction |
+| `GITHUB_API_URL` | `https://api.github.com`. The tests and the benchmark change it. |
+| `GITHUB_RAW_URL` | `https://raw.githubusercontent.com`. The tests and the benchmark change it. |
+| `WEB_DECODE` | Not set. `once` decodes each photo once for both web versions. |
 
 - `GITHUB_APP_PRIVATE_KEY` is the PEM text, with line ends or with the two
-  characters `\n` in their place, as in Python.
+  characters `\n` in their place.
 - `CONTRIBUTIONS_REVIEWERS` is a list of GitHub logins with commas between
-  them, as in Python.
+  them.
 - The three `GITHUB_APP_*` settings go together. With only one or two of
-  them, the service stops at the start with a message. Python starts, and
-  answers 503 on `/contributions` when there is no token.
+  them, the service stops at the start with a message.
 - `GITHUB_APP_INSTALLATION_ID` and the `CONTRIBUTIONS_MAX_*` settings must be
   numbers, or the service stops at the start.
 - The temporary folders go to `TMPDIR`, else to `/tmp`.
@@ -76,10 +72,12 @@ part.
    entry at a time, then removed. The rules are those of
    `enacit4r_contrib.bundle.read_upload`: unsafe paths, caps, junk files, top
    folder, duplicates, files outside the template.
-3. Validator (`src/validate.rs`): a port of `mmw_data.validate`. The reference
-   dataset and its References CSV come from the raw URL of the base branch.
-   The service keeps them for 600 s. A failed refresh keeps the old copy.
-   `/validate` answers 503 when it has no copy.
+3. Validator (`src/validate.rs`): a port of `mmw_data.validate`
+   (tools-0.4.1), the Python validator of the data repository. See
+   [The two validators](#the-two-validators). The reference dataset and its
+   References CSV come from the raw URL of the base branch. The service
+   keeps them for 600 s. A failed refresh keeps the old copy. `/validate`
+   answers 503 when it has no copy.
 4. `/contributions` only. Without GitHub credentials it answers 503. An
    invalid contributor gives 422, a refused upload gives 400, and an error
    issue of the intake gives 422 with the report. An upload that passes the
@@ -88,8 +86,8 @@ part.
 5. Photos (`src/photos.rs`), only with the LFS client credentials. Without
    them the upload skips the photos with a warning. Each photo
    (`07_fig_setup/` to `10_fig_cracks/`, JPEG or PNG) gets two WebP web
-   versions, 512 px and 1920 px wide, quality 85, as `PhotoSink` makes them.
-   The service does one photo at a time.
+   versions, 512 px and 1920 px wide, quality 85. The service does one photo
+   at a time.
 6. Git LFS (`src/lfs.rs`). The patterns come from `.gitattributes` on the
    base branch. Each tracked file is hashed and sent with the batch API: a
    new token for each batch of 20 objects, 4 uploads at a time. A photo that
@@ -102,19 +100,18 @@ The CPU work (archives, validator, photos, hashes) runs on blocking threads.
 
 ### Jobs
 
-The service always works as the library does with `background=True`. A
-proxy can cut a long request, and a submission with photos can take more
-than one minute.
+A contribution always runs as a job. A proxy can cut a long request, and a
+submission with photos can take more than one minute.
 
 - `POST /contributions` answers `202 {"job": "<id>", "state": "queued"}`.
   The id is 16 bytes from the random source of the system, in URL-safe
   base64.
 - `GET /contributions/jobs/{job}` answers 200 with `{"job", "state"}`. The
   state is `queued`, then `running`, then `done`. A job that is done also
-  has `status` and `result`: the status code and the body of the answer
-  that `POST /contributions` gave before the jobs. That is 201 with `id`
-  and `url`, 422 with the report, 429 when 25 contributions (`contrib/`
-  branches) wait for review, or 502 after a failure.
+  has `status` and `result`: the status code and the body of the answer to
+  the contribution. That is 201 with `id` and `url`, 422 with the report,
+  429 when 25 contributions (`contrib/` branches) wait for review, or 502
+  after a failure.
 - A job that is unknown or that ended more than 3600 s ago gives
   `404 {"detail": "No such job"}`.
 - One job runs at a time, and 5 more can wait. Over that,
@@ -126,16 +123,41 @@ than one minute.
 - The jobs are in the memory of the process. A restart loses the jobs that
   run or wait, and their polls then get 404. Use one replica.
 
-## What differs from Python
+## The two validators
+
+`src/validate.rs` is a port of the Python module `mmw_data.validate`
+(package `mmw-data`, in the `tools/` folder of the data repository). The data
+repository keeps the Python module for its CI and its ingest. When a rule
+changes there, change it here too.
+
+`bench/diff_validate.py` runs the two validators on the same folders and
+compares their issues (see its docstring). It installs nothing: put
+`mmw-data` from the data repository in the Python environment first. Before
+the switch, 59 of 59 folders gave the same issues.
+
+```bash
+pip install "mmw-data @ git+https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-data@tools-0.4.1#subdirectory=tools"
+cargo build --release
+python -I bench/diff_validate.py --rust target/release/eesd-import \
+  --dataset DATASET.csv --references REFERENCES.csv FOLDER...
+```
+
+## Differences from the former Python service
+
+The routes, the settings, the order of the checks, the status codes and the
+JSON bodies are those of the Python service, which used `enacit4r-contrib`
+(`contribution_router` with `background=True`) and `mmw-data`. These points
+differ.
 
 - `GET /` answers the name and version of this crate (`eesd-import`), not
-  those of the Python package.
+  those of the Python package. release-please sets the version in
+  `Cargo.toml` and `Cargo.lock`.
 - The keys of a JSON object come in alphabetical order.
 - A part over a cap is read and dropped, and the request is read to its end
-  before the 400. Python writes the whole request to disk first.
+  before the 400. Python wrote the whole request to disk first.
 - A body over the body limit is read and dropped, up to twice the limit,
-  before the 413. Python answers at once.
-- A body that is not multipart is an empty form. Python also reads a
+  before the 413. Python answered at once.
+- A body that is not multipart is an empty form. Python also read a
   URL-encoded form. The text of a 400 for a malformed multipart body is that
   of axum.
 - The text of "Unsafe path" has Python's `repr` of the name, but a character
@@ -144,31 +166,27 @@ than one minute.
   `loc`, `msg`, `input`, `ctx`). Two cases differ: an ORCID takes ASCII
   digits only (pydantic takes any Unicode digit), and the text for a
   `contributor` field that is not JSON is that of `serde_json`.
-- The id of a contribution has the UTC date. Python has the local date.
+- The id of a contribution has the UTC date. Python had the local date.
 - The service drops the idle clients of the contribution limit when it knows
-  more than 10 000. Python keeps them all.
-- A contribution is always a job. The Python backend of this branch calls
-  `contribution_router` without `background=True` and answers 201 in the
-  request.
+  more than 10 000. Python kept them all.
 - The request limit does not count `GET /contributions/jobs/{job}`.
-- The settings come from the environment only. Python also reads `.env`.
+- The settings come from the environment only. Python also read `.env`.
   `ROOT_PATH` has no effect. With an incomplete set of `GITHUB_APP_*`
-  settings, the service stops at the start (see [Settings](#settings)).
+  settings, the service stops at the start. Python started, and answered 503
+  on `/contributions` when there was no token.
 - GitHub: each tree request goes when its batch is full. A failed connection
   is tried again (see `src/github.rs`).
-- Git LFS: one request can take 600 s. Python stops at 60 s. The two
-  clients speak HTTP/1.1 only. Python does not ask for it: its client
-  (httpx2) has `http2=False` by default. Here, the client of `reqwest` has
-  `http1_only()`, because it takes HTTP/2 by default when the server has it.
-- CMYK JPEG photos: refused (Pillow converts them).
-- A palette PNG with transparency gives an RGBA WebP here. Python gives RGB.
+- Git LFS: one request can take 600 s. Python stopped at 60 s. The two
+  clients speak HTTP/1.1 only. The Python client (httpx2) had `http2=False`
+  by default. Here, the client of `reqwest` has `http1_only()`, because it
+  takes HTTP/2 by default when the server has it.
+- CMYK JPEG photos: refused (Pillow converted them).
+- A palette PNG with transparency gives an RGBA WebP here. Python gave RGB.
 - No guard on the pixel count of a photo (Pillow refuses decompression bombs).
-- Two more settings, for the tests and the benchmark: `GITHUB_API_URL`
-  (default `https://api.github.com`) and `GITHUB_RAW_URL` (default
-  `https://raw.githubusercontent.com`). `WEB_DECODE=once` decodes each photo
-  once for both web versions.
+- Two more settings, for the tests and the benchmark: `GITHUB_API_URL` and
+  `GITHUB_RAW_URL`. One more for the photos: `WEB_DECODE`.
 
-## What is not ported
+These parts of the Python service have no equivalent here.
 
 - The OpenAPI document and its pages (`/openapi.json`, `/docs`, `/redoc`).
 - The parts of `enacit4r-contrib` that the site does not use: the signed-in
@@ -190,14 +208,18 @@ than one minute.
 
 ## Run
 
+You need Rust (stable), `cmake` and `nasm`: `mozjpeg` and `aws-lc` compile C
+and assembly code.
+
 ```bash
-cargo test
+make dev             # the service on port 8000 ($BACKEND_PORT)
+make test            # cargo test
+make lint            # rustfmt (check) and clippy
 cargo build --release
 GITHUB_TOKEN=... LFS_CLIENT_ID=... LFS_CLIENT_SECRET=... target/release/eesd-import 8000
 target/release/eesd-import validate FOLDER DATASET.csv [REFERENCES.csv]
 target/release/eesd-import web PHOTO.jpg 1920 out.webp   # one web version
-docker build -t eesd-import:static .                               # the default image
-docker build -f Dockerfile.distroless -t eesd-import:distroless .
+docker build -t backend .
 ```
 
 The tests call the routes over HTTP, against a fake GitHub, a fake LFS server
@@ -205,70 +227,91 @@ and a fake raw.githubusercontent.com (`src/api/tests.rs`). No request leaves
 the machine. `tests/data/` holds the files that the tests read: the Database
 CSV in full (one test sends each of its rows to the validator), 6 rows of
 the References CSV, and the curves of one specimen, with 20 rows of its
-force-displacement curve. `bench/run.py` serves the same folder as the
-reference dataset, unless `--reference` names another one.
+force-displacement curve.
 
 `bench/run.py` posts uploads to a server and measures it (see its docstring).
 It serves the same fakes, so no request leaves the machine. It needs Python
-with `httpx`. DATASETS is the output of the site's
-`backend/bench/make_datasets.py` (branch `feat/streaming-import`).
+with `httpx`. It serves `tests/data/` as the reference dataset, unless
+`--reference` names another folder. DATASETS is the output of
+`backend/bench/make_datasets.py` on the branch `bench/upload-memory`.
 
 ```bash
-python bench/run.py DATASETS --n 1,10          # the local Rust binary
+python bench/run.py DATASETS --n 1,10          # the local binary
 python bench/run.py DATASETS --n 1,10 --zip SUBMISSION.zip --routes contributions \
-  --repeat 2 --docker eesd-import:static --server-name rust-static
-python bench/run.py DATASETS --n 1,10 --routes contributions --repeat 2 \
-  --docker mmw-backend:dev --docker-cmd "python /bench/python_server.py 8000" \
-  --server-name python
+  --repeat 2 --docker backend
 ```
 
 ## Deployment
 
-Nothing here deploys the service. These points were checked on 2026-12-11
-for a pod that takes the place of the Python backend.
+[`deploy.yml`](../.github/workflows/deploy.yml) builds the `Dockerfile` of
+this folder and names the image `backend`, after the folder. It refuses an
+image that has HIGH or CRITICAL findings with a fix (Trivy).
 
-- The image listens on port 8000 and answers `GET /healthz`. The routes are
-  at `/`: the ingress removes `/api`.
+- The image listens on port 8000 and answers `GET /healthz`.
+- The image is a static binary (musl) on Chainguard's static base
+  (`cgr.dev/chainguard/static`). The base has the CA certificates, the user
+  `nonroot` and a package database, and no libc and no shell. Trivy reads
+  the package database, so the gate scans a real package list.
 - The image runs as user 65532 and starts with its `CMD` only. It writes
-  only under `/tmp`. Both images answered `/healthz` and a `POST /validate`
-  with `docker run --read-only --tmpfs /tmp`.
+  only under `/tmp`. Mount a disk-backed volume there, sized for the upload
+  limits.
 - The pod gets its settings from one secret (see [Settings](#settings)).
 - Use one replica: the jobs and the limits are in the memory of the process.
 
-`Dockerfile` is the static image (musl, on `scratch`). It is the default
-because the deploy workflow builds the file named `Dockerfile` of a folder,
-and refuses an image that has HIGH or CRITICAL findings with a fix.
+These points were checked on 2026-12-11.
 
-| Image | linux/amd64 build (emulation on arm64, no cache) | `trivy image --severity HIGH,CRITICAL --ignore-unfixed` (0.76.2) |
+- The image answered `/healthz` and a `POST /validate` with
+  `docker run --read-only --tmpfs /tmp`. The validator read the public
+  dataset over HTTPS, with the CA certificates of the base.
+- `trivy image --severity HIGH,CRITICAL --ignore-unfixed` (0.76.2) gave exit
+  code 0. It detected the system `wolfi`, 2 packages (`ca-certificates-bundle`,
+  `wolfi-baselayout`) and no finding.
+- The linux/amd64 build passed under emulation on arm64 (231 s, no cache).
+
+## Measurements
+
+### Dev cluster (2026-12-11)
+
+The same submission went to the two backends on the dev cluster: a zip of
+135 MB with 10 tests and 40 photos.
+
+| Measure | Python | Rust |
 | --- | --- | --- |
-| `Dockerfile` (static) | 252 s | Exit 0. Trivy finds no system and no package list in the image, so it scans nothing. |
-| `Dockerfile.distroless` | 178 s | Exit 1: 2 HIGH in `gcr.io/distroless/cc-debian12` (libc6 CVE-2026-136270, libssl3 CVE-2026-84782) |
+| Idle memory of the server process | 71 MiB | 6 MiB |
+| Peak memory of the server process | 240 MiB | 154 MiB |
+| Peak of the pod counter | 368 MiB | 301 MiB |
+| Time of the submission job | about 45 s | about 30 s |
+| Image, compressed | 45.6 MB | 5.2 MB |
 
-On the same day, the base image `gcr.io/distroless/cc-debian13:nonroot` had
-no such finding. `Dockerfile.distroless` was not built on it.
+The Rust image of that day was the same binary on `scratch`. The image of
+this folder adds Chainguard's static base to that binary: 5 225 735 bytes
+for `docker save | gzip`, against 5 147 846 bytes on `scratch`.
 
-## Results (2026-12-10, Docker Desktop on an Apple M-series, linux/arm64)
+### Local benchmark (2026-12-10, Docker Desktop on an Apple M-series, linux/arm64)
 
 These results are from before the jobs: each `POST /contributions` answered
 201 in the request. `bench/run.py` now waits for the job, with one poll each
 0.2 s.
 
-Three images: the Python backend (`backend/Dockerfile`, Alpine), this
-service on distroless Debian 12 (`Dockerfile.distroless`, glibc) and this
-service as a static binary on `scratch` (`Dockerfile`, musl).
+Three images: the Python backend (Alpine), this service on distroless
+Debian 12 (glibc) and this service as a static binary on `scratch` (musl).
+The project kept the static binary. The distroless image is not in this
+repository: on 2026-12-11 its base had 2 HIGH findings with a fix (libc6,
+libssl3), which fail the Trivy gate.
 
 | Image | `docker images` size | Content size | `docker save \| gzip` |
 | --- | --- | --- | --- |
 | Python | 234 MB | 45.6 MB | 45 267 780 bytes |
 | Rust distroless | 66 MB | 13.9 MB | 13 688 973 bytes |
 | Rust static | 18.8 MB | 5.17 MB | 5 147 846 bytes |
+| The image of this folder (2026-12-11, linux/arm64) | 19.3 MB | 5.25 MB | 5 225 735 bytes |
 
 Each cell below is one `POST /contributions` on a new container, with the
 default upload caps: run 1 / run 2. n1 and n10 hold 1 and 10 tests with
 photos (15 MB and 146 MB). The real zip is one real submission
 (135 MB). The three images talked to the same fakes over HTTP. The Python
-image ran `bench/python_server.py`: the production app, with the GitHub
-client and the dataset URL pointed at the fakes. Every run opened one pull
+image ran the production app, with the GitHub client and the dataset URL
+pointed at the fakes. Every run opened one pull
 request on the fake GitHub. For the three images, the fake LFS server got
 the same number of objects and of bytes: 12 objects (16.5 MiB) for n1, 72
 objects (60.7 MiB) for n10 and for the real zip. The Python runs were made
@@ -389,7 +432,7 @@ None of the three decoders measured here (`mozjpeg`, `jpeg-decoder`,
 Time: in a local run of n1, the photos took 1.5 s of the 1.6 s of the
 request, in libjpeg-turbo and libwebp (the C libraries that Pillow uses).
 
-## Same requests to Python and to Rust
+### Same requests to Python and to Rust
 
 This comparison is from before the jobs.
 
