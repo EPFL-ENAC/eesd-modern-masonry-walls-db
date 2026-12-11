@@ -42,3 +42,14 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pre-commit run --all-files
       - run: uv run pytest
+  backend-rs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # mozjpeg and aws-lc compile C and assembly code.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake nasm
+      - run: cargo test --locked
+      - run: cargo clippy --all-targets -- -D warnings
