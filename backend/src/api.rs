@@ -1,9 +1,9 @@
-//! The HTTP routes of the Python backend: `GET /`, `/healthz`, `/limits`,
+//! The HTTP routes of the backend: `GET /`, `/healthz`, `/limits`,
 //! `POST /validate`, `POST /contributions` and `GET /contributions/jobs/{job}`.
 //!
 //! The order of the checks, the status codes and the JSON bodies are those of
-//! `modernmasonrydatabase.contribution_api` and of `enacit4r_contrib.api`
-//! with `background=True`: a contribution that passes the intake is a job.
+//! the former Python backend, which used `enacit4r_contrib.api` with
+//! `background=True`: a contribution that passes the intake is a job.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -67,7 +67,8 @@ pub struct Config {
     /// Where each request makes its temporary folder.
     pub tmp: PathBuf,
     /// Decode each photo once for both web versions (512 px from the 1920 px
-    /// one). The Python backend decodes once per width.
+    /// one). The default decodes once per width, as Pillow did in the former
+    /// Python backend.
     pub decode_once: bool,
 }
 

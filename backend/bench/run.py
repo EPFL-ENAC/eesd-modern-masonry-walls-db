@@ -2,12 +2,12 @@
 
     python bench/run.py DATASETS [options]
 
-DATASETS is the output folder of the site's backend/bench/make_datasets.py
-(branch feat/streaming-import). For each dataset, form (folder: one part per
-file; zip: one part), route and memory limit, the runner starts the server,
-posts the upload like the browser does, stops the server, and writes one CSV
-row: HTTP status, memory, wall time, bytes the fake LFS server received, pull
-requests the fake GitHub opened. --zip adds one archive that is not in
+DATASETS is the output folder of backend/bench/make_datasets.py on the branch
+bench/upload-memory of this repository. For each dataset, form (folder: one
+part per file; zip: one part), route and memory limit, the runner starts the
+server, posts the upload like the browser does, stops the server, and writes
+one CSV row: HTTP status, memory, wall time, bytes the fake LFS server
+received, pull requests the fake GitHub opened. --zip adds one archive that is not in
 DATASETS. --repeat runs each row several times.
 
 The runner serves three fakes on one port, and no request leaves the machine:
@@ -19,16 +19,14 @@ The runner serves three fakes on one port, and no request leaves the machine:
   dataset of the base branch.
 
 The server is any command that serves /healthz, /validate and /contributions
-on {port} and reads the settings of the Python backend from the environment:
+on {port} and reads the settings of the backend from the environment:
 LFS_URL, LFS_TOKEN_URL, LFS_CLIENT_ID, LFS_CLIENT_SECRET, GITHUB_TOKEN,
 CONTRIBUTIONS_REPO, CONTRIBUTIONS_BASE, CONTRIBUTIONS_MAX_* (with --limits
 lifted), plus GITHUB_API_URL and GITHUB_RAW_URL, which point at the fakes.
-The default command is the Rust server. With --docker IMAGE, the runner starts
-the image under each --memory limit instead, with bench/ mounted at /bench.
-The Python backend has no setting for the two URLs: bench/python_server.py
-builds its app with them (--docker-cmd "python /bench/python_server.py 8000").
+The default command is the local binary. With --docker IMAGE, the runner
+starts the image under each --memory limit instead.
 
-Memory in Docker, read from outside the container (the Rust images have no
+Memory in Docker, read from outside the container (the image has no
 shell): idle_rss_mib is VmRSS of PID 1 one second after /healthz answers,
 idle_cgroup_mib is memory.current of the cgroup then, peak_rss_mib is
 memory.peak of the cgroup after the request (it also counts the page cache of
@@ -141,7 +139,7 @@ class LfsHandler(BaseHTTPRequestHandler):
 
     def github(self, path: str, body: dict) -> None:
         """The calls that write. The answers hold the fields that githubkit
-        requires (the Python backend parses the tree and the commit)."""
+        requires (a client that uses it parses the tree and the commit)."""
         who = {"name": "bench", "email": "bench@example.org", "date": "2026-01-01T00:00:00Z"}
         if path == "/git/trees":
             with self.server.lock:
@@ -417,10 +415,9 @@ def run_docker(args, lfs: FakeLfs, env: dict, run: dict, path: Path) -> dict:
     cmd = ["docker", "run", "-d", "--name", name, "-p", f"127.0.0.1:{port}:8000"]
     cmd += ["--memory", mem, "--memory-swap", mem]
     cmd += ["--add-host", "host.docker.internal:host-gateway"]
-    cmd += ["-v", f"{BENCH}:/bench:ro"]
     for key, value in server_env(env, host).items():
         cmd += ["-e", f"{key}={value}"]
-    cmd += [args.docker, *shlex.split(args.docker_cmd)]
+    cmd += [args.docker]
     subprocess.run(cmd, check=True, capture_output=True)
     idle, after, status, detail, wall = {}, {}, 0, "", 0.0
     try:
@@ -479,9 +476,6 @@ def main() -> int:
     )
     p.add_argument(
         "--backend", type=Path, default=BACKEND, help="folder the server runs in"
-    )
-    p.add_argument(
-        "--docker-cmd", default="", help="command of the Docker image, on port 8000"
     )
     p.add_argument("--server-name", default="rust", help="CSV label")
     p.add_argument("--docker", metavar="IMAGE", help="run this image instead")

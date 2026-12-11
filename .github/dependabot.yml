@@ -14,7 +14,7 @@ updates:
 # open-pull-requests-limit bumped from 5 to 10 to absorb the bursty
 # nature of post-cooldown PRs (a quiet week then 10 land at once).
 # -------------------------------------------------------------------------
-  - package-ecosystem: "uv"
+  - package-ecosystem: "cargo"
     directory: "/backend"
     schedule:
       interval: "daily"

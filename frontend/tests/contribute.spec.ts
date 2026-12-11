@@ -101,7 +101,7 @@ describe('submit', () => {
     expect(await submit([], who)).toEqual({ kind: 'issues', issues })
   })
 
-  it('maps a FastAPI 422 to an error naming the field', async () => {
+  it('maps a 422 with an error list to an error naming the field', async () => {
     reply(422, { detail: [{ loc: ['body', 'email'], msg: 'not an email' }] })
     expect(await submit([], who)).toEqual({
       kind: 'error',

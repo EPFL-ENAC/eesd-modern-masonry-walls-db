@@ -1,6 +1,6 @@
 //! The routes over HTTP, against a fake GitHub, a fake LFS server and a fake
-//! raw.githubusercontent.com. The cases are those of the Python backend's
-//! `tests/test_contribution_api.py`.
+//! raw.githubusercontent.com. The cases come from the tests of the former
+//! Python backend (`tests/test_contribution_api.py`, branch `python-backend`).
 
 use super::*;
 use crate::validate::tests::{Kit, NAME, col, data, example, kit, starter};
@@ -654,7 +654,7 @@ async fn a_job_that_panics_is_done_with_502_and_a_job_expires() {
 }
 
 /// The `detail` of pydantic 2 for the same input (`e.json(include_url=False)`
-/// in the Python backend's image).
+/// in the image of the former Python backend).
 #[test]
 fn contributor_errors_are_those_of_pydantic() {
     let from = |pairs: &[(&str, &str)]| {

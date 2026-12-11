@@ -1,5 +1,5 @@
-//! WebP web versions of the photos, as `PhotoSink` of the Python backend
-//! makes them: `width` px wide at most, never enlarged, upright (EXIF
+//! WebP web versions of the photos, as `PhotoSink` of the former Python
+//! backend made them: `width` px wide at most, never enlarged, upright (EXIF
 //! orientation), PNG transparency kept, quality 85.
 
 use std::path::Path;
