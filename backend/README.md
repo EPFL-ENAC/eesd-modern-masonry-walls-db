@@ -124,7 +124,8 @@ submission with photos can take more than one minute.
 - The job owns the temporary folder of the upload, and removes it when it
   ends, also after a failure or a panic. A job that panics is done with 502.
 - The jobs are in the memory of the process. A restart loses the jobs that
-  run or wait, and their polls then get 404. Use one replica.
+  run or wait, and their polls then get 404. With several replicas, the
+  gateway must keep each browser on one pod (cookie affinity).
 
 ### Kept uploads
 
@@ -291,7 +292,9 @@ image that has HIGH or CRITICAL findings with a fix (Trivy).
   only under `/tmp`. Mount a disk-backed volume there, sized for the upload
   limits.
 - The pod gets its settings from one secret (see [Settings](#settings)).
-- Use one replica: the jobs and the limits are in the memory of the process.
+- The jobs, the kept uploads and the limits are in the memory of the
+  process. The deployment runs 2 replicas, and a cookie of the gateway keeps
+  each browser on one pod. Each pod counts its limits alone.
 
 These points were checked on 2026-12-11.
 
