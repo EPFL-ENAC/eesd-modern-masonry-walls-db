@@ -410,7 +410,14 @@ const filesInput = ref<HTMLInputElement>()
 const over = ref(false)
 const picked = ref<Picked>({ files: [], skipped: [] })
 // The last check, with the files it ran on: Submit needs it valid for the current files.
-const check = ref<{ files: PickedFile[]; valid: boolean; issues: Issue[] } | null>(null)
+// `upload` is the ticket of the files that the server keeps: Submit sends it in
+// place of the files. A new selection forgets the check and its ticket (see use()).
+const check = ref<{
+  files: PickedFile[]
+  valid: boolean
+  issues: Issue[]
+  upload?: string
+} | null>(null)
 const checking = ref(false)
 const sending = ref(false)
 // A failed check or submission, shown beside the buttons.
@@ -516,14 +523,17 @@ function clear() {
 
 async function runCheck() {
   const files = picked.value.files
+  // The result for these files is on the page: no second upload.
+  if (check.value?.files === files) return
   checking.value = true
   failure.value = ''
   const stop = track()
   try {
     const r = await validate(files, onProgress)
     if (files !== picked.value.files) return // the files changed while checking
-    if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
-    else failure.value = failed(r)
+    if (r.kind === 'ok') {
+      check.value = { files, valid: r.valid, issues: r.issues, upload: r.upload }
+    } else failure.value = failed(r)
   } finally {
     stop()
     checking.value = false
@@ -533,11 +543,14 @@ async function runCheck() {
 async function send() {
   if (!canSubmit.value) return
   const files = picked.value.files
+  // A ticket works once: the page forgets it before the request.
+  const ticket = check.value?.upload
+  if (check.value) check.value.upload = undefined
   sending.value = true
   failure.value = ''
   const stop = track()
   try {
-    const r = await submit(files, who, onProgress, leaving.signal)
+    const r = await submit(files, who, onProgress, leaving.signal, ticket)
     if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
     else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
     else failure.value = failed(r)

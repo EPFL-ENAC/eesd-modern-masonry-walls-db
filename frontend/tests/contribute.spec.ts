@@ -301,6 +301,148 @@ describe('submission job', () => {
   })
 })
 
+describe('checked files kept on the server', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }))
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const who = { name: 'A', email: 'a@example.org', institution: 'X', orcid: '', note: '' }
+  const files = [{ path: 'kit/a.csv', file: file('a.csv') }]
+  const created = { valid: true, issues: [], id: 'c1', url: 'https://github.com/x/pull/1' }
+  const ok = { kind: 'ok', id: 'c1', url: 'https://github.com/x/pull/1', issues: [] }
+  const gone = { detail: 'The checked files are no longer on the server. Send them again.' }
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+
+  /**
+   * The server: `ticket` answers a POST without progress (the request of a
+   * ticket), `upload` answers a POST with progress (the files), and each poll
+   * finds the job done. Returns the bodies of the two kinds of POST.
+   */
+  const server = (ticket: [number, unknown], upload: [number, unknown] = [500, {}]) => {
+    const seen = { ticket: [] as FormData[], upload: [] as FormData[], polls: 0 }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') {
+          seen.polls++
+          return json(200, { job: 'j1', state: 'done', status: 201, result: created })
+        }
+        seen.ticket.push(init.body as FormData)
+        return json(...ticket)
+      })
+    )
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class extends fakeXhr(upload[0], JSON.stringify(upload[1])) {
+        send(body?: FormData) {
+          seen.upload.push(body!)
+          super.send()
+        }
+      }
+    )
+    return seen
+  }
+  /** A submission, with the progress it reports: [sent, total, state]. */
+  const run = async (ticket?: string) => {
+    const progress: unknown[][] = []
+    const r = submit(files, who, (...step) => progress.push(step), undefined, ticket)
+    await vi.advanceTimersByTimeAsync(3000)
+    return { result: await r, progress }
+  }
+  const queued = { job: 'j1', state: 'queued' }
+
+  it('gives the ticket of a valid check, and none without one', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(200, { valid: true, issues: [], upload: 't1' }))
+    )
+    expect(await validate(files)).toEqual({ kind: 'ok', valid: true, issues: [], upload: 't1' })
+    const issues = [issue('a.csv', 'error')]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(200, { valid: false, issues }))
+    )
+    expect(await validate(files)).toStrictEqual({ kind: 'ok', valid: false, issues })
+  })
+
+  it('submits the ticket with no file and gives the result of an upload', async () => {
+    const seen = server([202, queued])
+    const { result, progress } = await run('t1')
+    expect(result).toEqual(ok)
+    expect(seen.upload).toEqual([])
+    expect(seen.ticket).toHaveLength(1)
+    const body = seen.ticket[0]!
+    expect(body.getAll('files')).toEqual([])
+    expect(Object.fromEntries(body)).toEqual({
+      name: 'A',
+      email: 'a@example.org',
+      institution: 'X',
+      upload: 't1'
+    })
+    // No upload phase: nothing is reported before the job is done.
+    expect(progress).toEqual([])
+    expect(seen.polls).toBe(1)
+
+    // The same result as the files in the request.
+    const direct = server([500, {}], [202, queued])
+    expect((await run()).result).toEqual(result)
+    expect(direct.ticket).toEqual([])
+  })
+
+  it('reports the job states of a ticket without an upload phase', async () => {
+    server([202, queued])
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        json(init?.method === 'POST' ? 202 : 200, { job: 'j1', state: 'running' })
+      )
+    )
+    const progress: unknown[][] = []
+    const leaving = new AbortController()
+    const r = submit(files, who, (...step) => progress.push(step), leaving.signal, 't1')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(progress).toEqual([[0, 0, 'running']])
+    leaving.abort()
+    await r
+  })
+
+  it('sends the files when the server no longer has them (409)', async () => {
+    const seen = server([409, gone], [202, queued])
+    const { result, progress } = await run('t1')
+    expect(result).toEqual(ok)
+    expect(seen.ticket).toHaveLength(1)
+    expect(seen.upload).toHaveLength(1)
+    const body = seen.upload[0]!
+    expect(body.has('upload')).toBe(false)
+    expect((body.getAll('files') as File[]).map((f) => f.name)).toEqual(['kit/a.csv'])
+    expect(body.get('email')).toBe('a@example.org')
+    expect(progress).toEqual([
+      [40, 100],
+      [100, 100]
+    ])
+  })
+
+  it('does not send the files after another answer to the ticket', async () => {
+    const seen = server([429, { detail: 'later' }], [202, queued])
+    expect((await run('t1')).result).toEqual({ kind: 'error', status: 429, message: 'later' })
+    expect(seen.upload).toEqual([])
+  })
+
+  it('sends the files and no ticket without a ticket', async () => {
+    const seen = server([500, {}], [202, queued])
+    const { result, progress } = await run()
+    expect(result).toEqual(ok)
+    expect(seen.ticket).toEqual([])
+    expect(seen.upload[0]!.has('upload')).toBe(false)
+    expect(seen.upload[0]!.getAll('files')).toHaveLength(1)
+    expect(progress).toEqual([
+      [40, 100],
+      [100, 100]
+    ])
+  })
+})
+
 describe('limits', () => {
   afterEach(() => vi.unstubAllGlobals())
   const picked = (sizes: number[]) =>
