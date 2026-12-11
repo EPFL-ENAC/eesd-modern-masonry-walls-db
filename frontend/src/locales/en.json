@@ -332,8 +332,10 @@
     "title": "About the Modern Masonry Database",
     "text": "The database collects {n} shear and compression tests on modern masonry walls reported in the literature. Data are primarily taken from Morandi et al. (2018) and Morandi & Albanesi (2026), and further complemented.",
     "sources": "Primary sources",
-    "thanks": "Acknowledgements and collaborations",
-    "thanksText": "TO COMPLETE: ask Ernesto.",
+    "thanks": "Acknowledgements",
+    "thanks1": "We would like to thank the research community who collaborated on the development of this database. Special thanks go to the team at the University of Pavia for providing an extensive dataset and sharing valuable feedback throughout the creation of the platform. In particular, we thank Prof. Paolo Morandi, Prof. Guido Magenes, Prof. Andrea Penna and Luca Albanesi for their collaboration.",
+    "thanks2": "We also thank ENAC-IT4R for developing the web-based interfaces, visualization features, and search capabilities.",
+    "thanks3": "This work was funded by the Swiss Federal Office for the Environment (FOEN) under project BAFU-D-828B3401/337, supporting federal earthquake risk management and safety measures.",
     "docs": "Read the documentation"
   },
   "docs": {
