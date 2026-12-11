@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   filesFromInput,
   groupIssues,
@@ -6,7 +6,8 @@ import {
   overLimit,
   submit,
   validate,
-  type Issue
+  type Issue,
+  type JobState
 } from '../src/api/contribute.ts'
 
 const file = (name: string, relative = '') =>
@@ -20,6 +21,28 @@ const issue = (file: string | null, severity: Issue['severity'], message = ''): 
   value: null,
   severity
 })
+
+/** A fake XMLHttpRequest: reports two progress steps, then answers `status` and `text`. */
+const fakeXhr = (status: number, text: string, fail = false) =>
+  class {
+    upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null }
+    status = 0
+    responseText = ''
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    ontimeout: (() => void) | null = null
+    open() {}
+    send() {
+      const step = (loaded: number) =>
+        this.upload.onprogress?.({ lengthComputable: true, loaded, total: 100 } as ProgressEvent)
+      step(40)
+      step(100)
+      if (fail) return this.onerror?.()
+      this.status = status
+      this.responseText = text
+      this.onload?.()
+    }
+  }
 
 describe('filesFromInput', () => {
   it('keeps relative paths, sends JPEG and PNG photos, skips other images', () => {
@@ -117,28 +140,6 @@ describe('upload progress', () => {
   afterEach(() => vi.unstubAllGlobals())
   const who = { name: 'A', email: 'a@example.org', institution: 'X', orcid: '', note: '' }
 
-  /** A fake XMLHttpRequest: reports two progress steps, then answers `status` and `text`. */
-  const fakeXhr = (status: number, text: string, fail = false) =>
-    class {
-      upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null }
-      status = 0
-      responseText = ''
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
-      ontimeout: (() => void) | null = null
-      open() {}
-      send() {
-        const step = (loaded: number) =>
-          this.upload.onprogress?.({ lengthComputable: true, loaded, total: 100 } as ProgressEvent)
-        step(40)
-        step(100)
-        if (fail) return this.onerror?.()
-        this.status = status
-        this.responseText = text
-        this.onload?.()
-      }
-    }
-
   it('reports the bytes sent and reads the answer', async () => {
     vi.stubGlobal('XMLHttpRequest', fakeXhr(200, JSON.stringify({ valid: true, issues: [] })))
     const seen: number[] = []
@@ -161,6 +162,142 @@ describe('upload progress', () => {
       status: 400,
       message: 'File too large'
     })
+  })
+})
+
+describe('submission job', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }))
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const who = { name: 'A', email: 'a@example.org', institution: 'X', orcid: '', note: '' }
+  const created = { valid: true, issues: [], id: 'c1', url: 'https://github.com/x/pull/1' }
+
+  /** What the server answers to the POST. */
+  const post = (status: number, body: unknown) =>
+    vi.stubGlobal('XMLHttpRequest', fakeXhr(status, JSON.stringify(body)))
+  /** The result of a submission that the server answers at once. */
+  const direct = (status: number, body: unknown) => {
+    post(status, body)
+    return submit([], who, () => {})
+  }
+
+  type Answer = [status: number, body: unknown] | Error
+  const job = (state: string): Answer => [200, { job: 'j1', state }]
+  const done = (status: number, result: unknown): Answer => [
+    200,
+    { job: 'j1', state: 'done', status, result }
+  ]
+  /** The answers to the polls, in order; the last one repeats. */
+  const polls = (...answers: Answer[]) => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>(async () => {
+      const a = answers.length > 1 ? answers.shift()! : answers[0]!
+      if (a instanceof Error) throw a
+      return new Response(typeof a[1] === 'string' ? a[1] : JSON.stringify(a[1]), { status: a[0] })
+    })
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+  /** Starts a submission that the server answers with a job. */
+  const start = (states: JobState[] = [], signal?: AbortSignal) => {
+    post(202, { job: 'j1', state: 'queued' })
+    return submit([], who, (_sent, _total, state) => state && states.push(state), signal)
+  }
+  const wait = (n: number) => vi.advanceTimersByTimeAsync(3000 * n)
+  /** The result of a job after `n` polls. */
+  const submitJob = async (n: number) => {
+    const r = start()
+    await wait(n)
+    return r
+  }
+
+  it('polls a job every 3 s and gives the result of a direct 201', async () => {
+    const expected = await direct(201, created)
+    const fetch = polls(job('queued'), job('running'), done(201, created))
+    const states: JobState[] = []
+    const r = start(states)
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(fetch).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]![0]).toBe('/api/contributions/jobs/j1')
+    await wait(2)
+    expect(await r).toEqual(expected)
+    expect(expected.kind).toBe('ok')
+    expect(states).toEqual(['queued', 'running'])
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives the report of a direct 422', async () => {
+    const report = { valid: false, issues: [issue('a.csv', 'error')] }
+    const expected = await direct(422, report)
+    polls(done(422, report))
+    expect(await submitJob(1)).toEqual(expected)
+    expect(expected).toEqual({ kind: 'issues', issues: report.issues })
+  })
+
+  it('gives the error of a direct 502, and of a direct 429', async () => {
+    for (const status of [502, 429]) {
+      const expected = await direct(status, { detail: 'later' })
+      polls(done(status, { detail: 'later' }))
+      expect(await submitJob(1)).toEqual(expected)
+    }
+    expect(await direct(502, { detail: 'later' })).toEqual({ kind: 'server' })
+  })
+
+  it('maps a 404 on the poll to a lost job', async () => {
+    const fetch = polls(job('running'), [404, { detail: 'No such job' }])
+    expect(await submitJob(2)).toEqual({ kind: 'lost' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    polls([404, '<html>Not Found</html>'])
+    expect(await submitJob(1)).toEqual({ kind: 'lost' })
+  })
+
+  it('continues after failed polls', async () => {
+    polls(new TypeError('Failed to fetch'), [503, '<html></html>'], done(201, created))
+    expect(await submitJob(3)).toMatchObject({ kind: 'ok', id: 'c1' })
+  })
+
+  it('stops after 10 failed polls in a row', async () => {
+    const failures: Answer[] = Array.from({ length: 9 }, () => [429, { detail: 'later' }])
+    const fetch = polls(...failures, job('running'), new TypeError('Failed to fetch'))
+    // 9 failures, then one answer: the count starts again.
+    const r = start()
+    await wait(19)
+    expect(fetch).toHaveBeenCalledTimes(19)
+    await wait(1)
+    expect(await r).toEqual({ kind: 'unknown' })
+    await wait(3)
+    expect(fetch).toHaveBeenCalledTimes(20)
+  })
+
+  it('stops after 30 minutes', async () => {
+    const fetch = polls(job('running'))
+    expect(await submitJob(600)).toEqual({ kind: 'unknown' })
+    expect(fetch).toHaveBeenCalledTimes(600)
+  })
+
+  it('stops when the caller aborts', async () => {
+    const fetch = polls(job('running'))
+    const leaving = new AbortController()
+    const r = start([], leaving.signal)
+    await wait(2)
+    leaving.abort()
+    await r
+    await wait(3)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not poll after a direct 201', async () => {
+    const fetch = polls(job('running'))
+    expect(await direct(201, created)).toEqual({
+      kind: 'ok',
+      id: 'c1',
+      url: 'https://github.com/x/pull/1',
+      issues: []
+    })
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

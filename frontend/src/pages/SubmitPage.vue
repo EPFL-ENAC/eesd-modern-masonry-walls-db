@@ -203,7 +203,12 @@
             <template v-else>
               <q-linear-progress indeterminate color="primary" />
               <p v-if="sending">
-                {{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}
+                {{
+                  t(jobState === 'queued' ? 'submit.queuedDetail' : 'submit.sendingDetail', {
+                    n: picked.files.length,
+                    s: elapsed
+                  })
+                }}
               </p>
               <p v-else>
                 {{ t('submit.checkingDetail', { n: picked.files.length, s: elapsed }) }}
@@ -298,7 +303,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   matAdd,
@@ -327,6 +332,7 @@ import {
   type Limits,
   type Failure,
   type Issue,
+  type JobState,
   type Picked,
   type PickedFile
 } from '../api/contribute.ts'
@@ -415,16 +421,23 @@ const total = ref(0)
 const uploading = computed(() => total.value > 0 && sent.value < total.value)
 const percent = computed(() => Math.floor((100 * sent.value) / Math.max(total.value, 1)))
 const mb = (bytes: number) => (bytes / 1e6).toFixed(0)
-const onProgress = (s: number, t: number) => {
+// What the server does with a submission that runs as a job.
+const jobState = ref<JobState | null>(null)
+const onProgress = (s: number, t: number, state?: JobState) => {
   sent.value = s
   total.value = t
+  jobState.value = state ?? null
 }
+// Leaving the page stops the poll of a submission job.
+const leaving = new AbortController()
+onBeforeUnmount(() => leaving.abort())
 
 /** Resets the progress and counts the seconds; the returned function stops the count. */
 function track(): () => void {
   elapsed.value = 0
   sent.value = 0
   total.value = 0
+  jobState.value = null
   const timer = setInterval(() => elapsed.value++, 1000)
   return () => clearInterval(timer)
 }
@@ -450,7 +463,11 @@ const canSubmit = computed(
 const failed = (f: Failure) =>
   f.kind === 'server'
     ? t('submit.serverError', { email: CONTACT })
-    : f.message || t('submit.failed', { status: f.status })
+    : f.kind === 'lost'
+      ? t('submit.lostJob', { email: CONTACT })
+      : f.kind === 'unknown'
+        ? t('submit.unknownResult', { email: CONTACT })
+        : f.message || t('submit.failed', { status: f.status })
 
 // The server's upload limits, shown by the drop zone and checked before an upload.
 const limitsInfo = ref<Limits | null>(null)
@@ -518,7 +535,7 @@ async function send() {
   failure.value = ''
   const stop = track()
   try {
-    const r = await submit(files, who, onProgress)
+    const r = await submit(files, who, onProgress, leaving.signal)
     if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
     else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
     else failure.value = failed(r)
