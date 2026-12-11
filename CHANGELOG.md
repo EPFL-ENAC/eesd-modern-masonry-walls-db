@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.5.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **submit:** show progress while the submission is sent ([565569d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/565569db8755ebbc7fb22e899a5cc1ff7dc05782))
+
+## [0.4.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.3.2...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **contribute:** upload photos to Git LFS ([85f4d5e](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/85f4d5e6920a00be8312d148254ab8c0e168db97))
+* **contribute:** upload photos to Git LFS from the backend ([efd2cf0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/efd2cf08f27f49a4af653e68bd63251664f8300a))
+* **frontend:** add an acknowledgements section to About, to complete ([cc87b96](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/cc87b9631e1dc1ac2f8d09c78076b81ed04516a8))
+* **frontend:** apply EESD's feedback of 19.11.2026 ([#71](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/issues/71)) ([8f3e94d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/8f3e94dfccf645288819e14536ba838321a5acb5))
+* **frontend:** keep the Overview selection in the Database, quiet flows ([3030456](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/30304564c179e08b5a2cb10d2f30e6f1016cf5e3))
+* **frontend:** order the Overview donuts as the axes of the flows ([0429704](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/042970409d37b6d6ff83b37a4d0c147a9f8a6ee9))
+* **frontend:** show 3 decimals on every value of a decimal column ([6ee6868](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/6ee686880702e6a62f3db84446bd16f1d17d10ca))
+* **frontend:** show the points of both bilinear methods at once ([2043379](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/204337945374341934126af77a2f8d7dd666d7e1))
+* **submit:** send JPEG and PNG photos with the submission ([e31557d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/e31557dc9ef1b527046b922df1679d9f6601f296))
+
+
+### Bug Fixes
+
+* **backend:** base image on alpine 3.25 for sqlite-libs 3.54.1 ([#129](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/issues/129)) ([0aae142](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/0aae14270f89bfb911efb860e4de6b47068d3ba5))
+* **backend:** cap streamed bodies and prune the rate limiter ([5097c62](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/5097c62d16d7f51fe1666716a28b47cf631b3ec0))
+* **backend:** pillow 13 for its critical and high findings ([138330c](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/138330ce58d3cb7f130894b1e100f51f76c1f2f8))
+* **backend:** pillow 13 for its critical and high findings ([274e38a](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/274e38a93a647bf96feaa8991192f8bd83db9c92))
+* **frontend:** draw the chart of a specimen with only max or cracking points ([66fc3d2](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/66fc3d27ec20d5b5a15186b70b375e4895d64d45))
+
 ## [0.3.2](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.3.1...v0.3.2) (2026-12-01)
 
 
