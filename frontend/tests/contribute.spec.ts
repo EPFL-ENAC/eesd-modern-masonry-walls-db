@@ -267,14 +267,14 @@ describe('submission job', () => {
     await wait(19)
     expect(fetch).toHaveBeenCalledTimes(19)
     await wait(1)
-    expect(await r).toEqual({ kind: 'server' })
+    expect(await r).toEqual({ kind: 'unknown' })
     await wait(3)
     expect(fetch).toHaveBeenCalledTimes(20)
   })
 
   it('stops after 30 minutes', async () => {
     const fetch = polls(job('running'))
-    expect(await submitJob(600)).toEqual({ kind: 'server' })
+    expect(await submitJob(600)).toEqual({ kind: 'unknown' })
     expect(fetch).toHaveBeenCalledTimes(600)
   })
 

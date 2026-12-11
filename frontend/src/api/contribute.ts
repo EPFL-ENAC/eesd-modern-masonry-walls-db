@@ -27,7 +27,10 @@ export type Contributor = {
 // 'lost': the server does not know the job of a submission (it restarted, or
 // the job expired). The contributor sends the files again.
 export type Failure =
-  { kind: 'error'; status: number; message: string } | { kind: 'server' } | { kind: 'lost' }
+  | { kind: 'error'; status: number; message: string }
+  | { kind: 'server' }
+  | { kind: 'lost' }
+  | { kind: 'unknown' }
 export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[] } | Failure
 export type SubmitResult =
   | { kind: 'ok'; id: string; url: string; issues: Issue[] }
@@ -281,7 +284,8 @@ async function poll(
       failures++
     }
   }
-  return SERVER
+  // The polls failed or the time ran out: the job can still finish.
+  return { kind: 'unknown' }
 }
 
 /**

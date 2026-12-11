@@ -596,7 +596,8 @@
     "reviewLink": "See the review request",
     "failed": "The server did not answer as expected (status {status}). Try again later.",
     "serverError": "The server could not process your submission. Nothing was submitted. Please contact {email}.",
-    "lostJob": "The server lost your submission before it finished. Send the files again. If this happens again, please contact {email}."
+    "lostJob": "The server lost your submission before it finished. Send the files again. If this happens again, please contact {email}.",
+    "unknownResult": "The server did not give the result of your submission. It can still be in progress. Do not send the files again. Please contact {email}."
   },
   "units": {
     "plusMinus": "(+ / −)",

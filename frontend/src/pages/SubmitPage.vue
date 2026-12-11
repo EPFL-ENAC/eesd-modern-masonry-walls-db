@@ -465,7 +465,9 @@ const failed = (f: Failure) =>
     ? t('submit.serverError', { email: CONTACT })
     : f.kind === 'lost'
       ? t('submit.lostJob', { email: CONTACT })
-      : f.message || t('submit.failed', { status: f.status })
+      : f.kind === 'unknown'
+        ? t('submit.unknownResult', { email: CONTACT })
+        : f.message || t('submit.failed', { status: f.status })
 
 // The server's upload limits, shown by the drop zone and checked before an upload.
 const limitsInfo = ref<Limits | null>(null)
