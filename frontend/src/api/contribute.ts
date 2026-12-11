@@ -22,7 +22,15 @@ export type Contributor = {
   note: string
 }
 
-export type Failure = { kind: 'error'; status: number; message: string }
+// 'server': the server died, timed out or answered a 5xx or a body that is not
+// JSON. The page then gives the contact address.
+// 'lost': the server does not know the job of a submission (it restarted, or
+// the job expired). The contributor sends the files again.
+export type Failure =
+  | { kind: 'error'; status: number; message: string }
+  | { kind: 'server' }
+  | { kind: 'lost' }
+  | { kind: 'unknown' }
 export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[] } | Failure
 export type SubmitResult =
   | { kind: 'ok'; id: string; url: string; issues: Issue[] }
@@ -96,22 +104,103 @@ function form(files: PickedFile[], fields: Record<string, string> = {}) {
   return f
 }
 
-type Body = { valid?: boolean; issues?: Issue[]; id?: string; url?: string; detail?: unknown }
+type Body = {
+  valid?: boolean
+  issues?: Issue[]
+  id?: string
+  url?: string
+  detail?: unknown
+  job?: unknown
+}
 
-async function post(path: string, body: FormData): Promise<{ status: number; body: Body }> {
+/** The upload limits of the server (its settings). */
+export type Limits = { max_files: number; max_file_bytes: number; max_total_bytes: number }
+
+/** The server's upload limits, or null when it does not answer. */
+export async function limits(): Promise<Limits | null> {
   try {
-    const r = await fetch(BASE + path, { method: 'POST', body })
-    return { status: r.status, body: ((await r.json().catch(() => ({}))) ?? {}) as Body }
+    const r = await fetch(BASE + '/limits')
+    if (!r.ok) return null
+    const j = (await r.json()) as Partial<Limits>
+    const ok = ['max_files', 'max_file_bytes', 'max_total_bytes'].every(
+      (k) => typeof j[k as keyof Limits] === 'number'
+    )
+    return ok ? (j as Limits) : null
   } catch {
-    return { status: 0, body: {} } // network down: no HTTP status
+    return null
   }
 }
+
+/** The first limit the picked files go over, or null: refused before the upload. */
+export function overLimit(
+  files: PickedFile[],
+  l: Limits
+): { kind: 'files' | 'file' | 'total'; name?: string } | null {
+  if (files.length > l.max_files) return { kind: 'files' }
+  const big = files.find((f) => f.file.size > l.max_file_bytes)
+  if (big) return { kind: 'file', name: big.path }
+  const total = files.reduce((n, f) => n + f.file.size, 0)
+  return total > l.max_total_bytes ? { kind: 'total' } : null
+}
+
+/** What a submission job does on the server: it waits for another one, or it runs. */
+export type JobState = 'queued' | 'running'
+
+/**
+ * Bytes sent so far and in total, while the browser uploads the files. After the
+ * upload of a submission that runs as a job, `state` tells what the server does.
+ */
+export type Progress = (sent: number, total: number, state?: JobState) => void
+
+type Reply = { status: number; body: Body } | null
+
+/** The JSON body of a finished request, or null when the server failed (see Failure). */
+function reply(status: number, json: unknown): Reply {
+  if (status >= 500 || typeof json !== 'object' || json === null) return null
+  return { status, body: json as Body }
+}
+
+/** POST with upload progress: fetch() cannot report the bytes sent, XMLHttpRequest can. */
+function postWithProgress(path: string, body: FormData, onProgress: Progress): Promise<Reply> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', BASE + path)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded, e.total)
+    }
+    xhr.onload = () => {
+      try {
+        resolve(reply(xhr.status, JSON.parse(xhr.responseText)))
+      } catch {
+        resolve(null) // a body that is not JSON
+      }
+    }
+    xhr.onerror = () => resolve(null) // network error, connection reset
+    xhr.ontimeout = () => resolve(null)
+    xhr.send(body)
+  })
+}
+
+/** The status and the JSON body, or null when the server failed (see Failure). */
+async function post(path: string, body: FormData, onProgress?: Progress): Promise<Reply> {
+  if (onProgress && typeof XMLHttpRequest !== 'undefined') {
+    return postWithProgress(path, body, onProgress)
+  }
+  try {
+    const r = await fetch(BASE + path, { method: 'POST', body })
+    return reply(r.status, await r.json())
+  } catch {
+    return null // network error, or a body that is not JSON
+  }
+}
+
+const SERVER: Failure = { kind: 'server' }
 
 /** The server's reason, as text; '' when it gave none (the page then names the status). */
 function detail(body: Body): string {
   const d = body.detail
   if (typeof d === 'string') return d
-  // FastAPI validation: [{loc: [..., field], msg}]
+  // An invalid contributor: [{loc: [..., field], msg}]
   if (Array.isArray(d)) {
     return d
       .map(
@@ -128,17 +217,101 @@ const failure = (status: number, body: Body): Failure => ({
   message: detail(body)
 })
 
-export async function validate(files: PickedFile[]): Promise<CheckResult> {
-  const { status, body } = await post('/validate', form(files))
+export async function validate(files: PickedFile[], onProgress?: Progress): Promise<CheckResult> {
+  const r = await post('/validate', form(files), onProgress)
+  if (!r) return SERVER
+  const { status, body } = r
   if (status === 200) return { kind: 'ok', valid: !!body.valid, issues: body.issues ?? [] }
   return failure(status, body)
 }
 
-export async function submit(files: PickedFile[], contributor: Contributor): Promise<SubmitResult> {
-  const { status, body } = await post('/contributions', form(files, contributor))
+/** The result of a submission, from the answer of the server. */
+function submitted(r: Reply): SubmitResult {
+  if (!r) return SERVER
+  const { status, body } = r
   if (status === 201) {
     return { kind: 'ok', id: String(body.id), url: String(body.url), issues: body.issues ?? [] }
   }
   if (status === 422 && Array.isArray(body.issues)) return { kind: 'issues', issues: body.issues }
   return failure(status, body)
+}
+
+const POLL_MS = 3000
+const POLL_FAILURES = 10
+const POLL_MAX_MS = 30 * 60 * 1000
+
+/** Waits `ms`, or less when the signal aborts. */
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done) => {
+    const stop = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
+      done()
+    }
+    const timer = setTimeout(stop, ms)
+    signal?.addEventListener('abort', stop)
+  })
+
+type Job = { state?: unknown; status?: unknown; result?: unknown }
+
+/** Asks for the job until it is done, then gives the result of its answer. */
+async function poll(
+  job: string,
+  onState: (state: JobState) => void,
+  signal?: AbortSignal
+): Promise<SubmitResult> {
+  const end = Date.now() + POLL_MAX_MS
+  // A network error, a 429 or a 5xx: the job can still run, so the poll continues.
+  for (let failures = 0; failures < POLL_FAILURES && Date.now() < end;) {
+    await sleep(POLL_MS, signal)
+    // The caller left: nobody reads this result.
+    if (signal?.aborted) return SERVER
+    let j: Job | null = null
+    try {
+      const r = await fetch(`${BASE}/contributions/jobs/${encodeURIComponent(job)}`, { signal })
+      if (r.status === 404) return { kind: 'lost' }
+      if (r.status === 200) j = (await r.json()) as Job | null
+    } catch {
+      // counted below
+    }
+    if (j?.state === 'done' && typeof j.status === 'number') {
+      return submitted(reply(j.status, j.result))
+    }
+    if (j?.state === 'queued' || j?.state === 'running') {
+      failures = 0
+      onState(j.state)
+    } else {
+      failures++
+    }
+  }
+  // The polls failed or the time ran out: the job can still finish.
+  return { kind: 'unknown' }
+}
+
+/**
+ * Sends a submission. The server answers with the result, or with a job (202)
+ * that this function polls until it is done: the result is the same.
+ * The signal stops the poll (the upload continues).
+ */
+export async function submit(
+  files: PickedFile[],
+  contributor: Contributor,
+  onProgress?: Progress,
+  signal?: AbortSignal
+): Promise<SubmitResult> {
+  // The last upload progress, given again with each job state.
+  let bytes = 0
+  const r = await post(
+    '/contributions',
+    form(files, contributor),
+    onProgress &&
+      ((sent, total) => {
+        bytes = total
+        onProgress(sent, total)
+      })
+  )
+  if (r?.status === 202 && typeof r.body.job === 'string') {
+    return poll(r.body.job, (state) => onProgress?.(bytes, bytes, state), signal)
+  }
+  return submitted(r)
 }

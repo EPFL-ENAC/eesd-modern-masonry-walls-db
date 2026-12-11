@@ -50,14 +50,13 @@ describe('filters', () => {
     expect(bed.reduce((s, [, n]) => s + n, 0)).toBe(111)
   })
 
-  it('finds the 16 specimens with curves', () => {
-    expect(facet(rows, parseFilters({}), 'has')).toEqual([
-      ['fd', 16],
-      ['envelope', 16],
-      ['bilinear', 16],
-      ['cracks', 16],
-      ['photos', 16]
-    ])
+  // The count grows with each ingested contribution that has curves and photos.
+  it('finds the specimens with curves: the same ones have each kind', () => {
+    const has = facet(rows, parseFilters({}), 'has')
+    expect(has.map(([kind]) => kind)).toEqual(['fd', 'envelope', 'bilinear', 'cracks', 'photos'])
+    const n = has[0]![1]
+    expect(n).toBeGreaterThanOrEqual(16)
+    expect(has.map(([, count]) => count)).toEqual([n, n, n, n, n])
   })
 
   it('lists every ordered bin, even one no wall falls in', () => {

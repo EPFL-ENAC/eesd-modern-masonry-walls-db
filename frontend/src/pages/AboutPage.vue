@@ -11,9 +11,10 @@
       {{ t('footer.lastUpdate', { date: lastUpdate }) }} · {{ t('footer.maintained') }}
       {{ t('footer.lab') }}
     </p>
-    <!-- handoff-Q12: placeholder, EESD (Ernesto) gives the text. -->
     <h2 class="section-label">{{ t('about.thanks') }}</h2>
-    <p class="about-muted">{{ t('about.thanksText') }}</p>
+    <p class="about-text">{{ t('about.thanks1') }}</p>
+    <p class="about-text">{{ t('about.thanks2') }}</p>
+    <p class="about-text">{{ t('about.thanks3') }}</p>
     <div>
       <router-link class="epfl-btn epfl-btn-secondary" to="/documentation">
         {{ t('about.docs') }}
@@ -53,6 +54,12 @@ const lastUpdate = new Date(meta.lastUpdate).toLocaleDateString('en-GB', {
   margin: 0 0 var(--space-3);
   font-size: var(--fs-lead);
   font-weight: var(--w-light);
+  line-height: 1.5;
+}
+
+.about-text {
+  max-width: 47.5rem;
+  margin: 0;
   line-height: 1.5;
 }
 

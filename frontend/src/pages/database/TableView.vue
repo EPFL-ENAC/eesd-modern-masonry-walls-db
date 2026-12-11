@@ -78,7 +78,7 @@ const exporting = ref(false)
 
 // Default columns (#32), local state, not the URL. Bilinear: Pavia's [VI], the method most specimens have.
 const visible = ref([
-  ...['N', 'Reference', 'Specimen name'],
+  ...['N_id', 'Reference', 'Specimen name'],
   ...['Unit type', 'H', 'L', 't'],
   ...['fb,norm,Ʇ', 'fm,c'],
   ...['Boundary conditions', 'H0/H', 'σ0', 'ALR'],

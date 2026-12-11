@@ -62,6 +62,15 @@
           <q-icon :name="matUpload" size="1.5rem" />
           <p class="drop-title">{{ t('submit.dropTitle') }}</p>
           <p class="drop-text">{{ t('submit.dropText') }}</p>
+          <p v-if="limitsInfo" class="drop-text">
+            {{
+              t('submit.limits', {
+                files: limitsInfo.max_files,
+                file: size(limitsInfo.max_file_bytes),
+                total: size(limitsInfo.max_total_bytes)
+              })
+            }}
+          </p>
           <div class="drop-actions">
             <button
               type="button"
@@ -185,15 +194,32 @@
               }}
             </button>
           </div>
-          <div v-if="sending" class="submit-progress" role="status" aria-live="polite">
-            <q-linear-progress indeterminate color="primary" />
-            <p>{{ t('submit.sendingDetail', { n: picked.files.length, s: elapsed }) }}</p>
+          <p v-if="failure" class="epfl-alert epfl-alert-danger" role="alert">{{ failure }}</p>
+          <div v-if="checking || sending" class="submit-progress" role="status" aria-live="polite">
+            <template v-if="uploading">
+              <q-linear-progress :value="sent / total" color="primary" />
+              <p>{{ t('submit.uploading', { p: percent, sent: mb(sent), total: mb(total) }) }}</p>
+            </template>
+            <template v-else>
+              <q-linear-progress indeterminate color="primary" />
+              <p v-if="sending">
+                {{
+                  t(jobState === 'queued' ? 'submit.queuedDetail' : 'submit.sendingDetail', {
+                    n: picked.files.length,
+                    s: elapsed
+                  })
+                }}
+              </p>
+              <p v-else>
+                {{ t('submit.checkingDetail', { n: picked.files.length, s: elapsed }) }}
+              </p>
+            </template>
           </div>
           <p v-if="receipt" class="epfl-alert epfl-alert-success" role="status">
             {{ t('submit.receipt', { id: receipt.id }) }}
             <a :href="receipt.url" target="_blank" rel="noopener">{{ t('submit.reviewLink') }}</a>
           </p>
-          <p class="submit-note">{{ t('submit.note', { repo: REPO_NAME }) }}</p>
+          <p class="submit-note">{{ t('submit.note', { repo: DATA_REPO_NAME }) }}</p>
         </form>
       </div>
 
@@ -277,7 +303,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   matAdd,
@@ -298,11 +324,15 @@ import {
   filesFromDrop,
   filesFromInput,
   groupIssues,
+  limits,
+  overLimit,
   submit,
   validate,
   type Contributor,
+  type Limits,
   type Failure,
   type Issue,
+  type JobState,
   type Picked,
   type PickedFile
 } from '../api/contribute.ts'
@@ -312,17 +342,27 @@ const { t } = useI18n()
 // Open question 2: submissions become review requests on this repository.
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
-// Required: the columns every specimen in the database fills (open question 2); N and N_id are the curator's.
-const CURATOR = ['N', 'N_id']
+// A submission becomes a review request on the data repository.
+const DATA_REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-data'
+const CONTACT = 'enacit4research@epfl.ch'
+// Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
+// Reference may stay empty: the curator completes it.
+const CURATOR = ['N_id']
 const REQUIRED = new Set(
   fields
-    .filter((f) => !CURATOR.includes(f.key) && rows.every((r) => r.values[f.key] != null))
+    .filter(
+      (f) =>
+        !CURATOR.includes(f.key) &&
+        f.key !== 'Reference' &&
+        rows.every((r) => r.values[f.key] != null)
+    )
     .map((f) => f.key)
 )
 const CURVE = 'drift [%], horizontal_force [kN]'
 // The submission folder mirrors the dataset, keyed by specimen name.
 const TREE = [
   { key: 'table', path: 'ModernMasonryDatabase_EIA_Database.csv', required: true },
+  { key: 'references', path: '01_references/ModernMasonryDatabase_EIA_References.csv' },
   { key: 'fd', path: '02_fd_curve/fd_curve_<specimen>.csv', columns: CURVE },
   {
     key: 'envelope',
@@ -373,8 +413,36 @@ const picked = ref<Picked>({ files: [], skipped: [] })
 const check = ref<{ files: PickedFile[]; valid: boolean; issues: Issue[] } | null>(null)
 const checking = ref(false)
 const sending = ref(false)
-// Seconds since Submit: a large upload takes a while, and a counter shows that it moves.
+// A failed check or submission, shown beside the buttons.
+const failure = ref('')
+// Seconds since Check or Submit, and the bytes the browser has sent: a large upload
+// takes a while, and both show that it moves.
 const elapsed = ref(0)
+const sent = ref(0)
+const total = ref(0)
+const uploading = computed(() => total.value > 0 && sent.value < total.value)
+const percent = computed(() => Math.floor((100 * sent.value) / Math.max(total.value, 1)))
+const mb = (bytes: number) => (bytes / 1e6).toFixed(0)
+// What the server does with a submission that runs as a job.
+const jobState = ref<JobState | null>(null)
+const onProgress = (s: number, t: number, state?: JobState) => {
+  sent.value = s
+  total.value = t
+  jobState.value = state ?? null
+}
+// Leaving the page stops the poll of a submission job.
+const leaving = new AbortController()
+onBeforeUnmount(() => leaving.abort())
+
+/** Resets the progress and counts the seconds; the returned function stops the count. */
+function track(): () => void {
+  elapsed.value = 0
+  sent.value = 0
+  total.value = 0
+  jobState.value = null
+  const timer = setInterval(() => elapsed.value++, 1000)
+  return () => clearInterval(timer)
+}
 const receipt = ref<{ id: string; url: string } | null>(null)
 const who = reactive<Contributor>({ name: '', email: '', institution: '', orcid: '', note: '' })
 
@@ -394,13 +462,40 @@ const canSubmit = computed(
     [who.name, who.email, who.institution].every((v) => v.trim())
 )
 
-const failed = (f: Failure) => f.message || t('submit.failed', { status: f.status })
+const failed = (f: Failure) =>
+  f.kind === 'server'
+    ? t('submit.serverError', { email: CONTACT })
+    : f.kind === 'lost'
+      ? t('submit.lostJob', { email: CONTACT })
+      : f.kind === 'unknown'
+        ? t('submit.unknownResult', { email: CONTACT })
+        : f.message || t('submit.failed', { status: f.status })
+
+// The server's upload limits, shown by the drop zone and checked before an upload.
+const limitsInfo = ref<Limits | null>(null)
+onMounted(async () => {
+  limitsInfo.value = await limits()
+})
+const size = (bytes: number) =>
+  bytes >= 2 ** 30 ? `${+(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`
 
 function use(p: Picked) {
   picked.value = p
   check.value = null
   receipt.value = null
   error.value = ''
+  failure.value = ''
+  const over = limitsInfo.value && overLimit(p.files, limitsInfo.value)
+  if (over && limitsInfo.value) {
+    const l = limitsInfo.value
+    failure.value =
+      over.kind === 'files'
+        ? t('submit.tooManyFiles', { n: p.files.length, max: l.max_files })
+        : over.kind === 'file'
+          ? t('submit.fileTooLarge', { name: over.name, max: size(l.max_file_bytes) })
+          : t('submit.tooLarge', { max: size(l.max_total_bytes) })
+    return
+  }
   if (p.files.length) void runCheck()
 }
 
@@ -422,26 +517,34 @@ function clear() {
 async function runCheck() {
   const files = picked.value.files
   checking.value = true
-  error.value = ''
-  const r = await validate(files)
-  checking.value = false
-  if (files !== picked.value.files) return // the files changed while checking
-  if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
-  else error.value = failed(r)
+  failure.value = ''
+  const stop = track()
+  try {
+    const r = await validate(files, onProgress)
+    if (files !== picked.value.files) return // the files changed while checking
+    if (r.kind === 'ok') check.value = { files, valid: r.valid, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    stop()
+    checking.value = false
+  }
 }
 
 async function send() {
   if (!canSubmit.value) return
   const files = picked.value.files
   sending.value = true
-  error.value = ''
-  elapsed.value = 0
-  const timer = setInterval(() => elapsed.value++, 1000)
-  const r = await submit(files, who).finally(() => clearInterval(timer))
-  sending.value = false
-  if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
-  else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
-  else error.value = failed(r)
+  failure.value = ''
+  const stop = track()
+  try {
+    const r = await submit(files, who, onProgress, leaving.signal)
+    if (r.kind === 'ok') receipt.value = { id: r.id, url: r.url }
+    else if (r.kind === 'issues') check.value = { files, valid: false, issues: r.issues }
+    else failure.value = failed(r)
+  } finally {
+    stop()
+    sending.value = false
+  }
 }
 </script>
 

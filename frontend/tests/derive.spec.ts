@@ -129,18 +129,35 @@ describe('committed JSON', () => {
     )
     const db = join(dir, 'ModernMasonryDatabase_EIA_Database.csv')
     const csv = readFileSync(db, 'utf8')
-    writeFileSync(db, csv.replace(/^1,1,/m, '1,,'))
-    expect(() => convert(dir)).toThrow(/row N = 1 has N_id = null/)
+    writeFileSync(db, csv.replace(/^1,Magenes/m, ',Magenes'))
+    expect(() => convert(dir)).toThrow(/specimen CS01 has N_id = null/)
     writeFileSync(db, csv)
     // The copy has no photos, so convert stops at the photo check, past the .bib.
     expect(() => convert(dir)).not.toThrow(/\.bib/)
   })
 
-  it('has 236 specimens, 72 fields and 31 references', () => {
-    // N 237 has nothing but its number; Nref 32 and 33 nothing but theirs.
-    expect(specimens.map((s) => s.id)).toEqual(Array.from({ length: 236 }, (_, i) => i + 1))
-    expect(fields).toHaveLength(72)
-    expect(references).toHaveLength(31)
+  it('accepts a specimen with an empty Reference, not an unknown one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mmdb-'))
+    cpSync(new URL('../public/data', import.meta.url).pathname, dir, {
+      recursive: true,
+      filter: (src) => !/\.jpe?g$/i.test(src)
+    })
+    const db = join(dir, 'ModernMasonryDatabase_EIA_Database.csv')
+    const csv = readFileSync(db, 'utf8')
+    writeFileSync(db, csv.replace(/^1,Magenes et al\. \(2008\),/m, '1,,'))
+    // The copy has no photos, so convert stops at a photo check, past the references.
+    expect(() => convert(dir)).not.toThrow(/reference/)
+    writeFileSync(db, csv.replace(/^1,Magenes et al\. \(2008\),/m, '1,Nobody (2099),'))
+    expect(() => convert(dir)).toThrow(/specimen 1: unknown reference "Nobody \(2099\)"/)
+  })
+
+  // The dataset grows with each ingested contribution: the test pins the floor.
+  it('has specimens numbered from 1 without a gap, 76 fields and its references', () => {
+    // Nref 34 and 35 have nothing but their number.
+    expect(specimens.length).toBeGreaterThanOrEqual(236)
+    expect(specimens.map((s) => s.id)).toEqual(specimens.map((_, i) => i + 1))
+    expect(fields).toHaveLength(76)
+    expect(references.length).toBeGreaterThanOrEqual(33)
     expect(references.find((r) => r.nref === 31)?.citation).toBeNull()
   })
 

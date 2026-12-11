@@ -133,7 +133,7 @@
     "U": "U — unfilled"
   },
   "fieldShort": {
-    "N": "N°",
+    "N_id": "N°",
     "Specimen name": "Specimen",
     "Unit type": "Unit",
     "N° courses": "Courses",
@@ -332,8 +332,10 @@
     "title": "About the Modern Masonry Database",
     "text": "The database collects {n} shear and compression tests on modern masonry walls reported in the literature. Data are primarily taken from Morandi et al. (2018) and Morandi & Albanesi (2026), and further complemented.",
     "sources": "Primary sources",
-    "thanks": "Acknowledgements and collaborations",
-    "thanksText": "TO COMPLETE: ask Ernesto.",
+    "thanks": "Acknowledgements",
+    "thanks1": "We would like to thank the research community who collaborated on the development of this database. Special thanks go to the team at the University of Pavia for providing an extensive dataset and sharing valuable feedback throughout the creation of the platform. In particular, we thank Prof. Paolo Morandi, Prof. Guido Magenes, Prof. Andrea Penna and Luca Albanesi for their collaboration.",
+    "thanks2": "We also thank ENAC-IT4R for developing the web-based interfaces, visualization features, and search capabilities.",
+    "thanks3": "This work was funded by the Swiss Federal Office for the Environment (FOEN) under project BAFU-D-828B3401/337, supporting federal earthquake risk management and safety measures.",
     "docs": "Read the documentation"
   },
   "docs": {
@@ -343,7 +345,7 @@
       "files": "File structure",
       "glossary": "Glossary of fields"
     },
-    "filesIntro": "Every file is named after the specimen's N_id, the number that never changes; the N column only counts the rows. Curves are stored as drift [%] and force [kN].",
+    "filesIntro": "Every file is named after the specimen's N_id, the number that never changes. Curves are stored as drift [%] and force [kN].",
     "folders": {
       "01_references": "References",
       "02_fd_curve": "Force-displacement",
@@ -527,7 +529,7 @@
     "template": "Template CSV",
     "dictionary": "Data dictionary",
     "guide": "Contribution guide",
-    "p1": "Start from the starter kit: it is the submission folder laid out the way it should be — the template CSV with the database's {n} column headers, and one example file per response type. Fill in one row per specimen (the data dictionary says what each column expects), then drop the whole folder here. One submission takes up to 8 specimens: send a larger campaign as several submissions.",
+    "p1": "Start from the starter kit: it is the submission folder laid out the way it should be — the template CSV with the database's {n} column headers, and one example file per response type. Fill in one row per specimen (the data dictionary says what each column expects), then drop the whole folder here.",
     "p3": "Curves are stored as drift [%] and horizontal force [kN]. Envelopes and bilinear idealisations come as one file per loading direction for each method, Pavia and EPFL; Pavia adds one per loading cycle.",
     "dropTitle": "Drop your submission folder here — or a zip, or CSV files",
     "dropText": "The specimens CSV (ModernMasonryDatabase_EIA_Database.csv), README.txt, and one CSV per specimen and response type, named after the specimen, in its folder: 02_fd_curve, 03_envelope_Pavia to 06_bilinear_curve_EPFL. Photos, JPEG or PNG, named after the specimen in their folder: 07_fig_setup/fig_setup_SW1.jpg, 08_fig_failmode/fig_failmode_…, 09_fig_materials/fig_mat_…, 10_fig_cracks/fig_cracks_…. A .zip or .tar.gz of the folder works too.",
@@ -550,7 +552,8 @@
     "optional": "Optional",
     "curator": "Assigned by the curator",
     "tree": {
-      "table": "the database's 4 header rows, then one row per specimen, {n} columns; leave N blank",
+      "table": "the database's 4 header rows, then one row per specimen, {n} columns; leave N_id blank",
+      "references": "the header of the database's References file, then one row per new reference, with its citation if you have it; leave Nref blank. A specimen's Reference may stay empty: the curator completes it",
       "fd": "Force–drift curve —",
       "envelope": "Backbone envelope per direction, Pavia and EPFL; Pavia also per loading cycle M —",
       "bilinear": "Bilinear idealisation per direction, Pavia and EPFL; Pavia also per loading cycle M —",
@@ -558,14 +561,21 @@
     },
     "downloadKit": "Download the starter kit",
     "noGuide": "No guide has been written for this database yet.",
-    "readme": "Modern Masonry Database — submission starter kit\n\nModernMasonryDatabase_EIA_Database.csv: the database's 4 header rows (column number, category, number in the category, name), then one row per specimen, {n} columns. Leave N blank: the curator assigns it. The row for SW0.1 is an example; replace it. Categories VI (Pavia) and VII (EPFL) hold the same variables for the two bilinear idealisations: the category row tells them apart.\n\nResponse files are named after the specimen and placed in the folder of their type:\n  02_fd_curve/fd_curve_{s}.csv\n  03_envelope_Pavia/ and 04_envelope_EPFL/envelope_{s}_pos.csv and _neg.csv\n  05_bilinear_curve_Pavia/ and 06_bilinear_curve_EPFL/bilinear_{s}_pos.csv and _neg.csv\n  Pavia also has one file per loading cycle M: envelope_{s}_pos_cycleM.csv, bilinear_{s}_neg_cycleM.csv…\n  Photos (JPEG or PNG, up to 20 MB, one per folder and specimen):\n  07_fig_setup/fig_setup_{s}.jpg, 08_fig_failmode/fig_failmode_{s}.jpg\n  09_fig_materials/fig_mat_{s}.jpg, 10_fig_cracks/fig_cracks_{s}.jpg\n  A specimen with a crack measurement method needs its crack photo.\n\nCurves have two columns: drift [%], horizontal_force [kN].\nThe column definitions are in the data dictionary on the Documentation page.",
+    "readme": "Modern Masonry Database — submission starter kit\n\nModernMasonryDatabase_EIA_Database.csv: the database's 4 header rows (column number, category, number in the category, name), then one row per specimen, {n} columns. Leave N_id blank: the curator assigns it. The row for SW0.1 is an example; replace it. Its Reference may stay empty. Categories VI (Pavia) and VII (EPFL) hold the same variables for the two bilinear idealisations: the category row tells them apart.\n\n01_references/ModernMasonryDatabase_EIA_References.csv (optional): the header of the database's References file. Add one row per new reference, with its citation if you have it, and leave Nref blank. A reference the database already has does not go here.\n\nResponse files are named after the specimen and placed in the folder of their type:\n  02_fd_curve/fd_curve_{s}.csv\n  03_envelope_Pavia/ and 04_envelope_EPFL/envelope_{s}_pos.csv and _neg.csv\n  05_bilinear_curve_Pavia/ and 06_bilinear_curve_EPFL/bilinear_{s}_pos.csv and _neg.csv\n  Pavia also has one file per loading cycle M: envelope_{s}_pos_cycleM.csv, bilinear_{s}_neg_cycleM.csv…\n  Photos (JPEG or PNG, up to 20 MB, one per folder and specimen):\n  07_fig_setup/fig_setup_{s}.jpg, 08_fig_failmode/fig_failmode_{s}.jpg\n  09_fig_materials/fig_mat_{s}.jpg, 10_fig_cracks/fig_cracks_{s}.jpg\n  A specimen with a crack measurement method needs its crack photo.\n\nCurves have two columns: drift [%], horizontal_force [kN].\nThe column definitions are in the data dictionary on the Documentation page.",
     "p2": "Measured responses are separate files, one per specimen, named after the specimen they belong to ({file} for the specimen named SW0.1) and placed in the folder of their type. Drop the folder, a zip of it, or the files themselves: they are matched to the specimens by name.",
     "files": "Files ({n})",
     "clear": "Clear",
     "skipped": "Skipped, not sent ({n}):",
     "checking": "Checking…",
     "sending": "Submitting…",
-    "sendingDetail": "Sending {n} files. The server checks them, uploads the photos and opens the review request. With photos, this can take a minute. {s} s",
+    "limits": "Up to {files} files, {file} per file and {total} in total.",
+    "tooManyFiles": "{n} files: the limit is {max} files. Split the submission into several.",
+    "fileTooLarge": "{name} is over the limit of {max} per file.",
+    "tooLarge": "The files are over the limit of {max} in total. Split the submission into several.",
+    "uploading": "Uploading {p} % ({sent} of {total} MB).",
+    "checkingDetail": "Checking {n} files on the server. {s} s",
+    "sendingDetail": "The server checks the {n} files, uploads the photos and opens the review request. With photos, this can take a few minutes. {s} s",
+    "queuedDetail": "Waiting for the server (another submission is in progress). {s} s",
     "valid": "All {n} files pass the check.",
     "invalid": "{n} errors to fix before you can submit.",
     "warnings": " {n} warnings.",
@@ -586,7 +596,10 @@
     },
     "receipt": "Submission {id} received.",
     "reviewLink": "See the review request",
-    "failed": "The server did not answer as expected (status {status}). Try again later."
+    "failed": "The server did not answer as expected (status {status}). Try again later.",
+    "serverError": "The server could not process your submission. Nothing was submitted. Please contact {email}.",
+    "lostJob": "The server lost your submission before it finished. Send the files again. If this happens again, please contact {email}.",
+    "unknownResult": "The server did not give the result of your submission. It can still be in progress. Do not send the files again. Please contact {email}."
   },
   "units": {
     "plusMinus": "(+ / −)",

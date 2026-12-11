@@ -1,0 +1,685 @@
+//! The cases of `tools/tests/test_validate.py` (tools-0.4.1), with the same
+//! names, and the Python results of `tests/data/python_vectors.json` for the
+//! CSV reader, `float()` and `str.strip()`.
+
+use super::*;
+use std::sync::LazyLock;
+
+pub(crate) const NAME: &str = "SW0.1-new";
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0 a jpeg";
+const WEBP: &[u8] = b"RIFF\x00\x00\x00\x00WEBPVP8 ";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n...";
+
+pub(crate) type Kit = BTreeMap<String, Vec<u8>>;
+
+pub(crate) fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+static DATASET: LazyLock<Vec<u8>> =
+    LazyLock::new(|| std::fs::read(data().join(DATABASE_CSV)).unwrap());
+static REFERENCES: LazyLock<Vec<u8>> =
+    LazyLock::new(|| std::fs::read(data().join(REFERENCES_CSV)).unwrap());
+static HEADER: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| rows(&DATASET)[..4].to_vec());
+static REF_HEADER: LazyLock<Vec<String>> = LazyLock::new(|| rows(&REFERENCES)[0].clone());
+
+fn rows(data: &[u8]) -> Vec<Vec<String>> {
+    parse(decode(data).unwrap()).unwrap()
+}
+
+/// `csv.writer` with CRLF, after a BOM.
+fn csv(rows: &[Vec<String>]) -> Vec<u8> {
+    let mut out = String::from("\u{feff}");
+    for r in rows {
+        let cells: Vec<String> = r
+            .iter()
+            .map(|c| match c.contains([',', '"', '\r', '\n']) {
+                true => format!("\"{}\"", c.replace('"', "\"\"")),
+                false => c.clone(),
+            })
+            .collect();
+        out += &cells.join(",");
+        out += "\r\n";
+    }
+    out.into_bytes()
+}
+
+/// As `COL` in Python: the last column with this name.
+pub(crate) fn col(name: &str) -> usize {
+    HEADER[3].iter().rposition(|n| strip(n) == name).unwrap()
+}
+
+pub(crate) fn example() -> Vec<String> {
+    let all = rows(&DATASET);
+    let mut row = all[4..].iter().find(|r| r[N_ID] == "227").unwrap().clone();
+    row[N_ID] = String::new();
+    row[SPECIMEN] = NAME.into();
+    // SW0.1 has a crack method, which needs a crack photo: the kit has none.
+    row[col("Crack measurements")] = String::new();
+    row
+}
+
+pub(crate) fn kit(rows: &[Vec<String>]) -> Kit {
+    let mut all = HEADER.clone();
+    all.extend(rows.iter().cloned());
+    let mut bundle = Kit::from([
+        (DATABASE_CSV.to_string(), csv(&all)),
+        ("README.txt".to_string(), b"note".to_vec()),
+    ]);
+    for (folder, _, _) in CURVE_FOLDERS {
+        for entry in std::fs::read_dir(data().join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let name = name.replace("0227", NAME);
+            bundle.insert(format!("{folder}/{name}"), std::fs::read(&path).unwrap());
+        }
+    }
+    bundle
+}
+
+pub(crate) fn starter() -> Kit {
+    kit(&[example()])
+}
+
+fn with(column: &str, value: &str) -> Kit {
+    let mut row = example();
+    row[col(column)] = value.into();
+    kit(&[row])
+}
+
+/// Write the bundle to a folder and check it.
+fn check_refs(bundle: &Kit, references: Option<&[u8]>) -> Vec<Issue> {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<(String, PathBuf)> = bundle
+        .iter()
+        .enumerate()
+        .map(|(n, (path, data))| {
+            let local = dir.path().join(format!("file-{n}"));
+            std::fs::write(&local, data).unwrap();
+            (path.clone(), local)
+        })
+        .collect();
+    check_submission(&files, &DATASET, references).unwrap()
+}
+
+fn check(bundle: &Kit) -> Vec<Issue> {
+    check_refs(bundle, None)
+}
+
+fn msgs_of(bundle: &Kit, severity: &str) -> Vec<String> {
+    let issues = check(bundle).into_iter();
+    issues
+        .filter(|i| i.severity == severity)
+        .map(|i| i.message)
+        .collect()
+}
+
+fn msgs(bundle: &Kit) -> Vec<String> {
+    msgs_of(bundle, "error")
+}
+
+fn clean(issues: Vec<Issue>) {
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+fn new_ref_warning() -> String {
+    format!("new reference: complete its citation, or add its row to {REFERENCES_CSV}")
+}
+
+// ---- Python's csv, float and strip ----
+
+static VECTORS: LazyLock<serde_json::Value> = LazyLock::new(|| {
+    serde_json::from_slice(&std::fs::read(data().join("python_vectors.json")).unwrap()).unwrap()
+});
+
+#[test]
+fn csv_reader_like_python() {
+    for case in VECTORS["csv"].as_array().unwrap() {
+        let text = case[0].as_str().unwrap();
+        let want: Option<Vec<Vec<String>>> = serde_json::from_value(case[1].clone()).unwrap();
+        assert_eq!(parse(text).ok(), want, "{text:?}");
+    }
+    assert!(parse(&"x".repeat(FIELD_LIMIT)).is_ok());
+    assert!(parse(&"x".repeat(FIELD_LIMIT + 1)).is_err());
+}
+
+#[test]
+fn float_like_python() {
+    for case in VECTORS["float"].as_array().unwrap() {
+        let text = case[0].as_str().unwrap();
+        assert_eq!(is_float(text), case[1].as_bool().unwrap(), "{text:?}");
+    }
+}
+
+#[test]
+fn strip_like_python() {
+    for case in VECTORS["strip"].as_array().unwrap() {
+        let text = case[0].as_str().unwrap();
+        assert_eq!(strip(text), case[1].as_str().unwrap(), "{text:?}");
+    }
+    let spaces: HashSet<u32> = serde_json::from_value(VECTORS["ws"].clone()).unwrap();
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        assert_eq!(is_py_space(c), spaces.contains(&(c as u32)), "{c:?}");
+    }
+    let zeros: Vec<u32> = serde_json::from_value(VECTORS["zeros"].clone()).unwrap();
+    assert_eq!(zeros, DECIMAL_ZEROS);
+}
+
+#[test]
+fn unit_regex() {
+    assert!(has_unit("H [m]") && has_unit("a] [b]") && has_unit("[]"));
+    assert!(!has_unit("H") && !has_unit("H [m] x") && !has_unit("a]") && !has_unit("[a]]"));
+}
+
+// ---- test_validate.py ----
+
+#[test]
+fn starter_kit_is_clean() {
+    clean(check(&starter()));
+}
+
+#[test]
+fn rule1_missing_database() {
+    let b = Kit::from([("README.txt".to_string(), b"x".to_vec())]);
+    assert_eq!(msgs(&b), [format!("{DATABASE_CSV} is missing")]);
+}
+
+#[test]
+fn non_utf8() {
+    let mut b = starter();
+    b.insert(DATABASE_CSV.into(), vec![0xe9]);
+    assert!(msgs(&b).iter().any(|m| m.contains("UTF-8")));
+}
+
+#[test]
+fn rule2_header_mismatch_stops() {
+    let mut head = HEADER.clone();
+    head[3][col("H [m]")] = "H [cm]".into();
+    head.push(example());
+    let mut b = starter();
+    b.insert(DATABASE_CSV.into(), csv(&head));
+    let issues: Vec<Issue> = check(&b)
+        .into_iter()
+        .filter(|i| i.file.as_deref() == Some(DATABASE_CSV))
+        .collect();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].row, Some(4));
+    assert_eq!(issues[0].column.as_deref(), Some("H [m]"));
+    assert_eq!(issues[0].value.as_deref(), Some("H [cm]"));
+    assert!(issues[0].message.contains("template from the Submit page"));
+}
+
+#[test]
+fn rule3_no_data_rows() {
+    let mut b = starter();
+    let mut all = HEADER.clone();
+    all.push(vec![String::new(); HEADER[3].len()]);
+    b.insert(DATABASE_CSV.into(), csv(&all));
+    assert!(msgs(&b)[0].contains("no specimen rows"));
+}
+
+#[test]
+fn rule3_no_limit_on_the_number_of_specimens() {
+    let mut ex = example();
+    for flag in ["F-d data", "Env curve", "Bil curve"] {
+        ex[col(flag)] = "No".into();
+    }
+    let mut all = HEADER.clone();
+    for i in 0..30 {
+        let mut row = ex.clone();
+        row[SPECIMEN] = format!("{NAME}-{i}");
+        all.push(row);
+    }
+    let b = Kit::from([(DATABASE_CSV.to_string(), csv(&all))]);
+    assert_eq!(msgs(&b), [""; 0]);
+}
+
+#[test]
+fn rule4_n_id_filled() {
+    let issues = check(&with("N_id", "300"));
+    assert!(issues[0].message.contains("leave N_id blank"));
+    assert_eq!(issues[0].value.as_deref(), Some("300"));
+}
+
+#[test]
+fn no_n_column() {
+    assert_eq!(HEADER[3][N_ID], "N_id");
+    assert!(!HEADER[3].iter().any(|n| strip(n) == "N"));
+}
+
+#[test]
+fn rule5_required() {
+    for column in ["Specimen name", "Unit type", "H [m]"] {
+        let issues = check(&with(column, ""));
+        let hit =
+            |i: &Issue| i.message.starts_with("required") && i.column.as_deref() == Some(column);
+        assert!(issues.iter().any(hit), "{column}");
+    }
+}
+
+#[test]
+fn rule5_required_is_computed() {
+    let ds = Dataset::new(&DATASET, None).unwrap();
+    let required: Vec<&str> = ds.required.iter().map(|&j| ds.names[j].as_str()).collect();
+    assert!(required.contains(&"Specimen name") && required.contains(&"Unit type"));
+    assert!(!required.contains(&"Reference")); // the curator may fill it
+}
+
+#[test]
+fn rule5_reference_may_be_empty() {
+    clean(check_refs(&with("Reference", ""), Some(&REFERENCES)));
+}
+
+#[test]
+fn rule6_comma_decimal() {
+    let issues = check(&with("H [m]", "1,4"));
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].row, Some(5));
+    assert_eq!(issues[0].column.as_deref(), Some("H [m]"));
+    assert!(issues[0].message.contains("dot as decimal separator"));
+}
+
+#[test]
+fn rule6_not_a_number() {
+    assert!(msgs(&with("L [m]", "abc"))[0].contains("not a number"));
+}
+
+#[test]
+fn rule6_new_text_in_a_textual_column_warns() {
+    let issues = check(&with("Gm [MPa]", "900(RILEM)"));
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].severity, "warning");
+    assert_eq!(issues[0].column.as_deref(), Some("Gm [MPa]"));
+}
+
+#[test]
+fn rule6_dataset_rows_pass() {
+    let ds = Dataset::new(&DATASET, None).unwrap();
+    let mut all = HEADER.clone();
+    let filled = |r: &&Vec<String>| !blank(&r[N_ID + 1..]);
+    all.extend(rows(&DATASET)[4..].iter().filter(filled).cloned());
+    let b = Kit::from([(DATABASE_CSV.to_string(), csv(&all))]);
+    let numeric: HashSet<&str> = ds.numeric.iter().map(|&j| ds.names[j].as_str()).collect();
+    let bad = |i: &Issue| i.column.as_deref().is_some_and(|c| numeric.contains(c));
+    assert!(!check(&b).iter().any(bad));
+    // Only these columns hold non-floats in the dataset.
+    let mut mixed: Vec<&str> = ds.textual.iter().map(|&j| ds.names[j].as_str()).collect();
+    mixed.sort();
+    assert_eq!(mixed, ["Gm [MPa]", "fm,t [MPa]"]);
+}
+
+#[test]
+fn rule7_new_value_warns() {
+    let w = msgs_of(&with("Unit type", "XYZ"), "warning");
+    assert!(w[0].starts_with("new value XYZ (known: AAC"), "{w:?}");
+}
+
+#[test]
+fn rule8_duplicate_in_submission() {
+    let b = kit(&[example(), example()]);
+    assert!(msgs(&b).iter().any(|m| m.contains("repeated")));
+}
+
+#[test]
+fn rule8_already_in_dataset() {
+    let m = msgs(&with("Specimen name", "SW0.1"));
+    assert!(
+        m.contains(&"already in the database as N_id=227".to_string()),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn rule9_new_reference_warns() {
+    let w = msgs_of(&with("Reference", "Doe et al. (2027)"), "warning");
+    assert_eq!(w, [new_ref_warning()]);
+}
+
+/// Inzunza Araya et al. (2027c) is in 01_references, with no specimen yet.
+#[test]
+fn rule9_reference_of_01_references_is_known() {
+    let b = with("Reference", "Inzunza Araya et al. (2027c)");
+    let messages: Vec<String> = check(&b).into_iter().map(|i| i.message).collect();
+    assert_eq!(messages, [new_ref_warning()]);
+    clean(check_refs(&b, Some(&REFERENCES)));
+}
+
+fn refs(rows: &[Vec<String>]) -> Vec<u8> {
+    let mut all = vec![REF_HEADER.clone()];
+    all.extend(rows.iter().cloned());
+    csv(&all)
+}
+
+fn reference(id: &str, nref: &str) -> Vec<String> {
+    let at = |name: &str| REF_HEADER.iter().position(|n| n == name).unwrap();
+    let mut row = vec![String::new(); REF_HEADER.len()];
+    row[at("Nref")] = nref.into();
+    row[at("Reference ID")] = id.into();
+    row[at("Reference")] = "Doe J. (2027). A wall test.".into();
+    row
+}
+
+/// (severity, file, row, message) of each issue.
+fn ref_issues(file: Vec<u8>) -> Vec<(&'static str, String, Option<u32>, String)> {
+    let mut b = with("Reference", "Doe et al. (2027)");
+    b.insert(REFERENCES_CSV.into(), file);
+    check_refs(&b, Some(&REFERENCES))
+        .into_iter()
+        .map(|i| (i.severity, i.file.unwrap(), i.row, i.message))
+        .collect()
+}
+
+#[test]
+fn references_file_is_optional_and_may_be_empty() {
+    clean(check_refs(&starter(), Some(&REFERENCES)));
+    let mut b = starter();
+    b.insert(REFERENCES_CSV.into(), refs(&[]));
+    clean(check_refs(&b, Some(&REFERENCES)));
+}
+
+#[test]
+fn submitted_reference_is_known_and_nref_may_be_blank() {
+    assert_eq!(ref_issues(refs(&[reference("Doe et al. (2027)", "")])), []);
+    assert_eq!(
+        ref_issues(refs(&[reference("Doe et al. (2027)", "99")])),
+        []
+    );
+}
+
+#[test]
+fn references_header_must_match() {
+    let s = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+    let bad = csv(&[
+        s(&["Nref", "Reference ID", "Citation"]),
+        s(&["", "Doe et al. (2027)", "x"]),
+    ]);
+    let got = ref_issues(bad);
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        (got[0].0, got[0].1.as_str(), got[0].2),
+        ("error", REFERENCES_CSV, Some(1))
+    );
+    assert!(got[0].3.contains("header differs"));
+    // The file is unusable: the Reference is new.
+    assert_eq!(got[1].3, new_ref_warning());
+}
+
+#[test]
+fn reference_id_required_unique_and_new() {
+    let got = ref_issues(refs(&[
+        reference("Doe et al. (2027)", ""),
+        reference("", ""),
+        reference("Doe et al. (2027)", ""),
+        reference("Inzunza Araya et al. (2027c)", ""),
+    ]));
+    let e = |row: u32, m: &str| {
+        (
+            "error",
+            REFERENCES_CSV.to_string(),
+            Some(row),
+            m.to_string(),
+        )
+    };
+    assert_eq!(
+        got,
+        [
+            e(3, "Reference ID is required"),
+            e(4, "Reference ID repeated in the file"),
+            e(5, "already in the database: leave it out"),
+        ]
+    );
+}
+
+#[test]
+fn rule10_flag_without_file() {
+    let mut b = starter();
+    b.remove(&format!("02_fd_curve/fd_curve_{NAME}.csv"));
+    let want = format!("\"F-d data\" is Yes but 02_fd_curve/ has no file for {NAME}");
+    assert_eq!(msgs(&b), [want]);
+}
+
+#[test]
+fn rule10_file_without_flag() {
+    let m: HashSet<String> = msgs(&with("Bil curve", "No")).into_iter().collect();
+    let want = "file present but \"Bil curve\" is not Yes".to_string();
+    assert_eq!(m, HashSet::from([want]));
+}
+
+#[test]
+fn rule10_unknown_specimen_or_suffix() {
+    let mut b = starter();
+    let files = [
+        "03_envelope_Pavia/envelope_other_neg.csv",
+        "04_envelope_EPFL/envelope_SW0.1-new_neg_cycle1.csv",
+    ];
+    for f in files {
+        b.insert(f.into(), b"x".to_vec());
+    }
+    let issues = check(&b).into_iter();
+    let mut errs: Vec<String> = issues
+        .filter(|i| i.message.contains("no submitted"))
+        .map(|i| i.file.unwrap())
+        .collect();
+    errs.sort();
+    assert_eq!(errs, files);
+}
+
+#[test]
+fn rule11_curves() {
+    let mut b = starter();
+    let p = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    b.insert(p.clone(), b"drift,force\n0,1\n1,2\n".to_vec());
+    let rows: Vec<Option<u32>> = check(&b).iter().map(|i| i.row).collect();
+    assert_eq!(rows, [Some(1)]);
+    b.insert(
+        p.clone(),
+        b"drift [%],horizontal_force [kN]\n0,1\n".to_vec(),
+    );
+    assert_eq!(msgs(&b), ["needs at least 2 data rows"]);
+    b.insert(
+        p,
+        b"drift [%],horizontal_force [kN]\n0,1\n1,x\n2,3\n".to_vec(),
+    );
+    let issues = check(&b);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        (issues[0].row, issues[0].value.as_deref()),
+        (Some(3), Some("1,x"))
+    );
+}
+
+/// `make_validator` only adds the two loaders: the check with the references.
+#[test]
+fn make_validator() {
+    clean(check(&starter()));
+    let b = with("Reference", "Inzunza Araya et al. (2027c)");
+    clean(check_refs(&b, Some(&REFERENCES)));
+}
+
+#[test]
+fn cli_exit_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |b: &Kit| {
+        for (rel, data) in b {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        }
+    };
+    let s = |p: PathBuf| p.to_str().unwrap().to_string();
+    let folder = s(dir.path().to_path_buf());
+    let (dataset, references) = (s(data().join(DATABASE_CSV)), s(data().join(REFERENCES_CSV)));
+    let with_refs = [folder.clone(), dataset.clone(), references];
+    write(&starter());
+    assert_eq!(cli(&with_refs), 0);
+    // With the References CSV of the dataset, (2027c) is known.
+    write(&with("Reference", "Inzunza Araya et al. (2027c)"));
+    assert_eq!(cli(&with_refs), 0);
+    let check = |refs| check_folder(dir.path(), Path::new(&dataset), refs);
+    let references = data().join(REFERENCES_CSV);
+    clean(check(Some(&references)).unwrap());
+    std::fs::remove_file(dir.path().join(format!("02_fd_curve/fd_curve_{NAME}.csv"))).unwrap();
+    assert_eq!(cli(&[folder, dataset.clone()]), 1);
+    let issues = check(None).unwrap();
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("\"F-d data\" is Yes"))
+    );
+    assert_eq!(cli(&[]), 2);
+}
+
+#[test]
+fn crack_method_warns_that_a_photo_is_needed() {
+    let issues = check(&with("Crack measurements", "DIC + ACDM v2.0"));
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].severity, "warning");
+    assert_eq!(issues[0].column.as_deref(), Some("Crack measurements"));
+    assert!(issues[0].message.contains("crack photo"));
+    clean(check(&with("Crack measurements", "No")));
+}
+
+fn lfs_pointer(size: u64) -> Vec<u8> {
+    let oid = "0".repeat(64);
+    format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")
+        .into_bytes()
+}
+
+fn photos(method: &str) -> Kit {
+    let mut b = with("Crack measurements", method);
+    for kind in ["07_fig_setup/fig_setup", "08_fig_failmode/fig_failmode"] {
+        b.insert(format!("{kind}_{NAME}.jpg"), JPEG.to_vec());
+    }
+    b.insert(format!("09_fig_materials/fig_mat_{NAME}.png"), PNG.to_vec());
+    b.insert(
+        format!("10_fig_cracks/fig_cracks_{NAME}.JPG"),
+        JPEG.to_vec(),
+    );
+    b
+}
+
+#[test]
+fn photos_are_accepted_and_the_crack_photo_satisfies_the_method() {
+    clean(check(&photos("DIC + ACDM v2.0")));
+}
+
+/// In the pull request, each photo is a Git LFS pointer, with its web
+/// versions beside it.
+#[test]
+fn web_versions_and_lfs_pointers_are_accepted() {
+    let mut b = photos("DIC + ACDM v2.0");
+    for (p, d) in b.iter_mut() {
+        if p.contains("fig_") {
+            *d = lfs_pointer(1000);
+        }
+    }
+    b.insert(
+        format!("07_fig_setup/fig_setup_{NAME}-512.webp"),
+        WEBP.to_vec(),
+    );
+    b.insert(
+        format!("07_fig_setup/fig_setup_{NAME}-1920.webp"),
+        lfs_pointer(900),
+    );
+    clean(check(&b));
+}
+
+#[test]
+fn bad_photo() {
+    let big = [JPEG, &vec![0; 21 << 20]].concat();
+    let cases: [(String, Vec<u8>, &str); 8] = [
+        (
+            format!("07_fig_setup/setup_{NAME}.jpg"),
+            JPEG.to_vec(),
+            "name it fig_setup_<specimen>",
+        ),
+        (
+            "07_fig_setup/fig_setup_other.jpg".into(),
+            JPEG.to_vec(),
+            "name it fig_setup_<specimen>",
+        ),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.gif"),
+            JPEG.to_vec(),
+            "name it fig_setup_<specimen>",
+        ),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpeg"),
+            b"text".to_vec(),
+            "not a JPEG image",
+        ),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpg"),
+            lfs_pointer(21 << 20),
+            "20 MB",
+        ),
+        (format!("07_fig_setup/fig_setup_{NAME}.jpg"), big, "20 MB"),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.png"),
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+            "one photo",
+        ),
+        (
+            format!("09_fig_materials/fig_mat_{NAME}-512.webp"),
+            WEBP.to_vec(),
+            "without its photo",
+        ),
+    ];
+    for (path, data, message) in cases {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.remove(&format!("09_fig_materials/fig_mat_{NAME}.png"));
+        if !message.contains("one photo") {
+            b.remove(&format!("07_fig_setup/fig_setup_{NAME}.jpg"));
+        }
+        b.insert(path.clone(), data);
+        let m = msgs(&b);
+        assert!(m.len() == 1 && m[0].contains(message), "{path}: {m:?}");
+    }
+}
+
+#[test]
+fn pointer_sizes() {
+    assert_eq!(pointer_size(&lfs_pointer(12)), Ok(Some(12)));
+    assert_eq!(pointer_size(b"size x\rsize 7\x0csize 8"), Ok(Some(7)));
+    assert_eq!(pointer_size(b"size \nsize 1 \n size 2\n"), Ok(None));
+    let nines = |n: usize| format!("size {}", "9".repeat(n)).into_bytes();
+    assert_eq!(pointer_size(&nines(4300)), Ok(Some(u64::MAX)));
+    assert!(pointer_size(&nines(4301)).is_err());
+}
+
+/// Python counts the reads of each file. Here: the check does not open the
+/// README (its local file does not exist), and reads the first bytes of a
+/// large photo (see `check_photos`).
+#[test]
+fn each_file_is_read_once_at_most() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (n, (path, data)) in photos("DIC + ACDM v2.0").iter().enumerate() {
+        let local = dir.path().join(format!("file-{n}"));
+        if path != "README.txt" {
+            std::fs::write(&local, data).unwrap();
+        }
+        files.push((path.clone(), local));
+    }
+    clean(check_submission(&files, &DATASET, None).unwrap());
+}
+
+#[test]
+fn crack_photo_without_a_method_is_an_error() {
+    let m = msgs(&photos(""));
+    assert!(m.len() == 1 && m[0].contains("names no method"), "{m:?}");
+}
+
+/// Without Git LFS the upload skips the photos. With it, it takes them.
+/// `upload::read_upload` has no skip list: only the globs are checked.
+#[test]
+fn upload_lists() {
+    use crate::upload::fnmatch;
+    let photo = format!("07_fig_setup/fig_setup_{NAME}.JPG");
+    assert!(ALLOW.iter().any(|g| fnmatch(DATABASE_CSV, g)));
+    assert!(!ALLOW.iter().any(|g| fnmatch(&photo, g)));
+    assert!(SKIP.iter().any(|g| fnmatch(&photo, g)));
+    let allow = allow_photos();
+    assert_eq!(allow.len(), 20);
+    assert!(allow.iter().any(|g| fnmatch(&photo.to_lowercase(), g)));
+}
