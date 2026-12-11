@@ -716,7 +716,7 @@ pub(crate) mod tests {
         pub(crate) seen: Vec<Seen>,
         /// (end of the path, status, headers, body): each one answers the
         /// next request to that path, once, in place of the normal answer.
-        faults: Vec<Fault>,
+        pub(crate) faults: Vec<Fault>,
         /// The head branches of the open pull requests.
         pub(crate) open: Vec<String>,
         pub(crate) contents: HashMap<String, Value>,
@@ -726,7 +726,7 @@ pub(crate) mod tests {
         new_trees: usize,
     }
 
-    type Fault = (&'static str, u16, Vec<(&'static str, &'static str)>, Value);
+    pub(crate) type Fault = (&'static str, u16, Vec<(&'static str, &'static str)>, Value);
     pub(crate) type Shared = Arc<Mutex<Stub>>;
 
     async fn answer(

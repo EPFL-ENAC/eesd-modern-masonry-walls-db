@@ -1,15 +1,16 @@
 //! The HTTP routes of the Python backend: `GET /`, `/healthz`, `/limits`,
-//! `POST /validate` and `POST /contributions`.
+//! `POST /validate`, `POST /contributions` and `GET /contributions/jobs/{job}`.
 //!
 //! The order of the checks, the status codes and the JSON bodies are those of
 //! `modernmasonrydatabase.contribution_api` and of `enacit4r_contrib.api`
-//! (0.8.1).
+//! with `background=True`: a contribution that passes the intake is a job.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
@@ -21,6 +22,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -37,6 +40,10 @@ const RATE_LIMIT: (usize, Duration) = (30, Duration::from_secs(60));
 /// Contributions per client that pass the intake checks (the library's limit).
 const ATTEMPT_LIMIT: (usize, Duration) = (10, Duration::from_secs(3600));
 const MAX_CLIENTS: usize = 10_000;
+/// The most jobs that wait for the running one (the library's `max_waiting`).
+const MAX_WAITING: usize = 5;
+/// How long a finished job stays readable (the library's `job_ttl`).
+const JOB_TTL: Duration = Duration::from_secs(3600);
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;
 const MAX_FIELD_BYTES: usize = 1 << 20;
@@ -57,6 +64,8 @@ pub struct Config {
     /// Where the reference dataset is read: raw.githubusercontent.com.
     pub raw_url: String,
     pub dataset_ttl: Duration,
+    /// Where each request makes its temporary folder.
+    pub tmp: PathBuf,
     /// Decode each photo once for both web versions (512 px from the 1920 px
     /// one). The Python backend decodes once per width.
     pub decode_once: bool,
@@ -72,6 +81,7 @@ struct App {
     client: reqwest::Client,
     requests: Window,
     attempts: Window,
+    jobs: Arc<Jobs>,
 }
 
 /// A file of the base branch, kept for `ttl`. A failed refresh keeps the old
@@ -150,6 +160,102 @@ impl Window {
     }
 }
 
+/// One background submission. `status` and `result` are the status code and
+/// the JSON body that the route answered before the jobs.
+enum Job {
+    Queued,
+    Running,
+    Done {
+        status: u16,
+        result: Value,
+        ended: Instant,
+    },
+}
+
+/// The jobs, kept in this process: a restart loses the running and the
+/// waiting ones, and their clients then get 404. Replicas do not share them.
+struct Jobs {
+    table: Mutex<HashMap<String, Job>>,
+    /// One job runs at a time.
+    slot: tokio::sync::Semaphore,
+    ttl: Duration,
+}
+
+fn failure() -> (u16, Value) {
+    let message = "Could not open the review request. Nothing was submitted.";
+    (502, json!({"detail": message}))
+}
+
+impl Jobs {
+    fn new(ttl: Duration) -> Arc<Self> {
+        Arc::new(Jobs {
+            table: Mutex::default(),
+            slot: tokio::sync::Semaphore::new(1),
+            ttl,
+        })
+    }
+
+    /// The table, without the jobs that ended more than `ttl` ago.
+    fn live(&self) -> MutexGuard<'_, HashMap<String, Job>> {
+        let mut table = self.table.lock().unwrap();
+        table.retain(
+            |_, job| !matches!(job, Job::Done { ended, .. } if ended.elapsed() >= self.ttl),
+        );
+        table
+    }
+
+    /// Add a job to `table` and run `work` in a task. The job owns `dir`:
+    /// the folder is removed when the work ends, also after a panic. Returns
+    /// the id of the job.
+    fn start(
+        self: &Arc<Self>,
+        table: &mut HashMap<String, Job>,
+        dir: tempfile::TempDir,
+        work: impl Future<Output = (u16, Value)> + Send + 'static,
+    ) -> String {
+        // The result holds the review URL, so the id must not be guessable:
+        // 16 bytes from the random source of the system.
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).expect("the system gives random bytes");
+        let id = URL_SAFE_NO_PAD.encode(bytes);
+        table.insert(id.clone(), Job::Queued);
+        let (jobs, key) = (self.clone(), id.clone());
+        tokio::spawn(async move {
+            let set = |job| jobs.table.lock().unwrap().insert(key.clone(), job);
+            let permit = jobs.slot.acquire().await;
+            set(Job::Running);
+            // In a task of its own: a panic ends that task, and this one
+            // still removes the folder and gives the slot back.
+            let (status, result) = tokio::spawn(work).await.unwrap_or_else(|e| {
+                eprintln!("contribution job failed: {e}");
+                failure()
+            });
+            // Before "done": a client that reads "done" finds no folder.
+            drop(dir);
+            drop(permit);
+            let ended = Instant::now();
+            set(Job::Done {
+                status,
+                result,
+                ended,
+            });
+        });
+        id
+    }
+
+    /// The body of `GET /contributions/jobs/{id}`, or None for a job that is
+    /// unknown or too old.
+    fn get(&self, id: &str) -> Option<Value> {
+        Some(match self.live().get(id)? {
+            Job::Queued => json!({"job": id, "state": "queued"}),
+            Job::Running => json!({"job": id, "state": "running"}),
+            Job::Done { status, result, .. } => {
+                json!({"job": id, "state": "done", "status": status, "result": result})
+            }
+        })
+    }
+}
+
 pub fn router(cfg: Config) -> Router {
     // Without Git LFS, the upload skips the photos with a warning.
     let owned = |globs: &[&str]| globs.iter().map(|g| g.to_string()).collect();
@@ -181,6 +287,7 @@ pub fn router(cfg: Config) -> Router {
             .unwrap(),
         requests: Window::new(RATE_LIMIT),
         attempts: Window::new(ATTEMPT_LIMIT),
+        jobs: Jobs::new(JOB_TTL),
         cfg,
     });
     Router::new()
@@ -189,6 +296,8 @@ pub fn router(cfg: Config) -> Router {
         .route("/limits", get(limits))
         .route("/validate", post(validate))
         .route("/contributions", post(contribute))
+        // Not counted by the request limit: the Submit page polls it.
+        .route("/contributions/jobs/{job}", get(job))
         .fallback(async || detail(StatusCode::NOT_FOUND, "Not Found"))
         .method_not_allowed_fallback(async || {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -207,8 +316,7 @@ fn detail(status: StatusCode, message: impl Into<Value>) -> Response {
 }
 
 fn report(issues: &[Issue]) -> Value {
-    let valid = !issues.iter().any(|i| i.severity == "error");
-    json!({"valid": valid, "issues": issues})
+    json!({"valid": !invalid(issues), "issues": issues})
 }
 
 fn too_large(app: &App) -> Response {
@@ -415,9 +523,11 @@ async fn check(app: &App, bundle: &Bundle) -> Result<Vec<Issue>, Error> {
     Ok(tokio::task::spawn_blocking(run).await??)
 }
 
-/// The folder of one request, removed when the request ends.
-fn request_dir() -> Result<tempfile::TempDir, Response> {
-    let dir = tempfile::Builder::new().prefix("contrib-").tempdir();
+/// The folder of one request, removed when the request ends, or when its job
+/// ends.
+fn request_dir(app: &App) -> Result<tempfile::TempDir, Response> {
+    let mut dir = tempfile::Builder::new();
+    let dir = dir.prefix("contrib-").tempdir_in(&app.cfg.tmp);
     dir.map_err(|e| {
         eprintln!("no temporary folder: {e}");
         detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
@@ -433,7 +543,7 @@ async fn validate(
     if let Some(r) = limited(&app, &client_key(&headers, peer.0)) {
         return r;
     }
-    let dir = match request_dir() {
+    let dir = match request_dir(&app) {
         Ok(dir) => dir,
         Err(r) => return r,
     };
@@ -468,10 +578,10 @@ async fn contribute(
     if let Some(r) = limited(&app, &key) {
         return r;
     }
-    let Some(gh) = &app.cfg.github else {
+    if app.cfg.github.is_none() {
         let message = "Contributions are not open yet";
         return detail(StatusCode::SERVICE_UNAVAILABLE, message);
-    };
+    }
     let too_many = || {
         let message = "Too many contributions from you. Try again later.";
         detail(StatusCode::TOO_MANY_REQUESTS, message)
@@ -479,7 +589,7 @@ async fn contribute(
     if app.attempts.full(&key, false) {
         return too_many();
     }
-    let dir = match request_dir() {
+    let dir = match request_dir(&app) {
         Ok(dir) => dir,
         Err(r) => return r,
     };
@@ -491,40 +601,78 @@ async fn contribute(
         Ok(p) => p,
         Err(errors) => return detail(StatusCode::UNPROCESSABLE_ENTITY, errors),
     };
-    let (bundle, mut issues) = match intake(&app, form, dir.path()).await {
+    let (bundle, issues) = match intake(&app, form, dir.path()).await {
         Ok(read) => read,
         Err(r) => return r,
     };
-    let invalid = |issues: &[Issue]| issues.iter().any(|i| i.severity == "error");
-    let refused =
-        |issues: &[Issue]| (StatusCode::UNPROCESSABLE_ENTITY, Json(report(issues))).into_response();
     if invalid(&issues) {
-        return refused(&issues);
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(report(&issues))).into_response();
     }
-    // Checked again: parallel requests passed the first check.
-    if app.attempts.full(&key, true) {
-        return too_many();
-    }
+    let id = {
+        // One lock, and no await, from the checks to the new job: parallel
+        // requests passed the first check of the attempts.
+        let mut table = app.jobs.live();
+        if app.attempts.full(&key, false) {
+            return too_many();
+        }
+        let open = table.values().filter(|j| !matches!(j, Job::Done { .. }));
+        if open.count() > MAX_WAITING {
+            // The folder goes with this request. The attempt does not count.
+            let message = "Too many submissions wait on the server. Try again later.";
+            return detail(StatusCode::TOO_MANY_REQUESTS, message);
+        }
+        app.attempts.full(&key, true);
+        let folder = dir.path().to_path_buf();
+        let work = outcome(app.clone(), bundle, person, issues, folder);
+        app.jobs.start(&mut table, dir, work)
+    };
+    let body = json!({"job": id, "state": "queued"});
+    (StatusCode::ACCEPTED, Json(body)).into_response()
+}
+
+fn invalid(issues: &[Issue]) -> bool {
+    issues.iter().any(|i| i.severity == "error")
+}
+
+/// The work of a job: the validator, the review queue, then the submission.
+/// Returns the status code and the JSON body of the answer.
+async fn outcome(
+    app: Arc<App>,
+    bundle: Bundle,
+    person: Contributor,
+    mut issues: Vec<Issue>,
+    dir: PathBuf,
+) -> (u16, Value) {
     let opened = async {
+        let gh = app.cfg.github.as_ref().ok_or("no GitHub credentials")?;
         issues.extend(check(&app, &bundle).await?);
         if invalid(&issues) {
-            return Ok(refused(&issues));
+            return Ok((422, report(&issues)));
         }
         if gh.count_open().await? >= app.cfg.max_open {
             let message = "Too many contributions wait for review. Try again later.";
-            return Ok(detail(StatusCode::TOO_MANY_REQUESTS, message));
+            return Ok((429, json!({"detail": message})));
         }
-        let (id, url) = submit(&app, gh, bundle, &person, &issues, dir.path()).await?;
+        let (id, url) = submit(&app, gh, bundle, &person, &issues, &dir).await?;
         let mut body = report(&issues);
         body["id"] = json!(id);
         body["url"] = json!(url);
-        Ok::<_, Error>((StatusCode::CREATED, Json(body)).into_response())
+        Ok::<_, Error>((201, body))
     };
     opened.await.unwrap_or_else(|e| {
         eprintln!("contribution submit failed: {e}");
-        let message = "Could not open the review request. Nothing was submitted.";
-        detail(StatusCode::BAD_GATEWAY, message)
+        failure()
     })
+}
+
+async fn job(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    match app.jobs.get(&id) {
+        Some(body) => Json(body).into_response(),
+        None => detail(StatusCode::NOT_FOUND, "No such job"),
+    }
 }
 
 /// With Git LFS: the web versions, then each photo to the LFS server. Then

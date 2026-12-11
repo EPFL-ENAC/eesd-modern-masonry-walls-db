@@ -83,7 +83,9 @@ fn lfs() -> Option<lfs::LfsStore> {
             "LFS_TOKEN_URL",
             "https://enac-it-sso2.epfl.ch/realms/EPFL/protocol/openid-connect/token",
         ),
+        // HTTP/1.1 only, as the Python client (httpx without `http2=True`).
         client: reqwest::Client::builder()
+            .http1_only()
             .timeout(Duration::from_secs(600))
             .build()
             .unwrap(),
@@ -143,6 +145,8 @@ async fn main() {
         // read the dataset from a local stub.
         raw_url: text("GITHUB_RAW_URL", "https://raw.githubusercontent.com"),
         dataset_ttl: Duration::from_secs(600),
+        // TMPDIR, else /tmp.
+        tmp: std::env::temp_dir(),
         decode_once: var("WEB_DECODE").as_deref() == Some("once"),
     };
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))

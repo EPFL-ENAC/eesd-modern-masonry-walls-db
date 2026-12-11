@@ -21,6 +21,8 @@ const ADA: [(&str, &str); 3] = [
 struct Raw {
     loads: AtomicUsize,
     down: AtomicBool,
+    /// A test that holds `write` blocks each answer.
+    gate: tokio::sync::RwLock<()>,
 }
 
 struct Site {
@@ -29,6 +31,8 @@ struct Site {
     lfs: Option<lfs::tests::Shared>,
     raw: Arc<Raw>,
     http: reqwest::Client,
+    /// The temporary folders of the requests and of the jobs.
+    tmp: tempfile::TempDir,
 }
 
 async fn listen() -> (tokio::net::TcpListener, String) {
@@ -51,6 +55,7 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
     let (listener, raw_url) = listen().await;
     let serve = async |State(raw): State<Arc<Raw>>, uri: axum::http::Uri| {
         raw.loads.fetch_add(1, Ordering::SeqCst);
+        let _open = raw.gate.read().await;
         let path = uri.path().strip_prefix("/owner/name/main/data/");
         match (raw.down.load(Ordering::SeqCst), path) {
             (false, Some(path)) => std::fs::read(data().join(path)).unwrap().into_response(),
@@ -73,6 +78,7 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
             client: reqwest::Client::new(),
         });
     }
+    let tmp = tempfile::tempdir().unwrap();
     let mut config = Config {
         repo: "owner/name".into(),
         base: "main".into(),
@@ -84,6 +90,7 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
         lfs: store,
         raw_url,
         dataset_ttl: Duration::from_secs(600),
+        tmp: tmp.path().to_path_buf(),
         decode_once: false,
     };
     edit(&mut config);
@@ -96,6 +103,7 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
         lfs: lfs_seen,
         raw,
         http: reqwest::Client::new(),
+        tmp,
     }
 }
 
@@ -123,6 +131,56 @@ impl Site {
         let r = self.http.get(format!("{}{route}", self.url));
         let r = r.send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap())
+    }
+
+    /// The answer of the job, when it is done: (`status`, `result`).
+    async fn done(&self, job: &str) -> (u16, Value) {
+        for _ in 0..4000 {
+            let (status, body) = self.get(&format!("/contributions/jobs/{job}")).await;
+            assert_eq!((status, &body["job"]), (200, &json!(job)));
+            if body["state"] == "done" {
+                let status = body["status"].as_u64().unwrap() as u16;
+                return (status, body["result"].clone());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the job did not end")
+    }
+
+    /// Poll until the job has this state.
+    async fn wait_for(&self, job: &str, state: &str) {
+        for _ in 0..4000 {
+            let (_, body) = self.get(&format!("/contributions/jobs/{job}")).await;
+            if body["state"] == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the job is not {state}")
+    }
+
+    /// `POST /contributions`. For an upload that passes the intake (202),
+    /// the answer of its job: the status and the body that the route gave
+    /// before the jobs.
+    async fn contribute(&self, form: Upload) -> (u16, Value) {
+        let (status, body) = self.post("/contributions", form).await;
+        if status != 202 {
+            return (status, body);
+        }
+        assert_eq!(body["state"], "queued", "{body}");
+        self.done(body["job"].as_str().unwrap()).await
+    }
+
+    /// The id of the job of a contribution that passes the intake.
+    async fn queue(&self) -> String {
+        let (status, body) = self.post("/contributions", form(&starter(), &ADA)).await;
+        assert_eq!(status, 202, "{body}");
+        body["job"].as_str().unwrap().to_string()
+    }
+
+    /// The number of temporary folders that exist.
+    fn folders(&self) -> usize {
+        std::fs::read_dir(self.tmp.path()).unwrap().count()
     }
 
     /// "METHOD path" of each request that writes to GitHub.
@@ -165,7 +223,7 @@ async fn a_valid_submission_opens_a_pull_request() {
     let mut bundle = starter();
     let photo = format!("07_fig_setup/fig_setup_{NAME}.jpg");
     bundle.insert(photo.clone(), b"\xff\xd8".to_vec());
-    let (status, body) = s.post("/contributions", form(&bundle, &ADA)).await;
+    let (status, body) = s.contribute(form(&bundle, &ADA)).await;
     assert_eq!(status, 201, "{body}");
     let id = body["id"].as_str().unwrap();
     assert!(id.contains("-ada-tester-"), "{id}");
@@ -204,12 +262,12 @@ async fn an_invalid_submission_gives_the_issues_and_writes_nothing() {
     let found = body["issues"].clone();
     assert!(messages(&body).iter().any(|m| m.contains("N_id")), "{body}");
 
-    let (status, body) = s.post("/contributions", form(&bundle, &ADA)).await;
+    let (status, body) = s.contribute(form(&bundle, &ADA)).await;
     assert_eq!(status, 422, "{body}");
     assert_eq!(body, json!({"valid": false, "issues": found}));
     assert_eq!(s.writes(), [""; 0]);
 
-    // An intake error stops the request before the validator.
+    // An intake error stops the request before the validator: no job.
     let mut bundle = starter();
     bundle.insert("notes.docx".into(), b"x".to_vec());
     let (status, body) = s.post("/contributions", form(&bundle, &ADA)).await;
@@ -252,7 +310,7 @@ async fn photos_go_to_lfs_and_the_commit_holds_pointers() {
         (200, &json!({"valid": true, "issues": []}))
     );
 
-    let (status, body) = s.post("/contributions", form(&bundle, &ADA)).await;
+    let (status, body) = s.contribute(form(&bundle, &ADA)).await;
     assert_eq!(status, 201, "{body}");
     let prefix = format!("submissions/{}/", body["id"].as_str().unwrap());
     let files = s.committed();
@@ -402,7 +460,7 @@ async fn the_dataset_is_cached_and_a_failed_refresh_keeps_it() {
     let (status, body) = s.post("/validate", form(&starter(), &[])).await;
     let detail = "The files cannot be checked now. Try again later.";
     assert_eq!((status, body), (503, json!({"detail": detail})));
-    let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
+    let (status, body) = s.contribute(form(&starter(), &ADA)).await;
     let detail = "Could not open the review request. Nothing was submitted.";
     assert_eq!((status, body), (502, json!({"detail": detail})));
     assert_eq!(s.writes(), [""; 0]);
@@ -425,21 +483,174 @@ async fn the_dataset_is_cached_and_a_failed_refresh_keeps_it() {
 async fn a_full_queue_and_too_many_contributions_are_refused() {
     let s = site(false, |c| c.max_open = 1).await;
     s.github.lock().unwrap().open = vec!["contrib/x".into(), "other".into()];
-    let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
+    let (status, body) = s.contribute(form(&starter(), &ADA)).await;
     let detail = "Too many contributions wait for review. Try again later.";
     assert_eq!((status, body), (429, json!({"detail": detail})));
     assert_eq!(s.writes(), [""; 0]);
     s.github.lock().unwrap().open.clear();
     // The refused one counts: 9 more pass, then the client is over 10 an hour.
     for _ in 0..9 {
-        assert_eq!(
-            s.post("/contributions", form(&starter(), &ADA)).await.0,
-            201
-        );
+        assert_eq!(s.contribute(form(&starter(), &ADA)).await.0, 201);
     }
     let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
     let detail = "Too many contributions from you. Try again later.";
     assert_eq!((status, body), (429, json!({"detail": detail})));
+}
+
+// ---- The jobs ----
+
+#[tokio::test]
+async fn post_answers_202_then_the_job_is_done_with_the_201_body() {
+    let s = site(false, |_| {}).await;
+    let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
+    let job = body["job"].as_str().unwrap().to_string();
+    assert_eq!(
+        (status, &body),
+        (202, &json!({"job": job, "state": "queued"}))
+    );
+    // 16 random bytes in URL-safe base64.
+    let safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    assert!(job.len() == 22 && job.chars().all(safe), "{job}");
+    let (status, result) = s.done(&job).await;
+    assert_eq!(status, 201, "{result}");
+    let id = result["id"].as_str().unwrap();
+    assert!(id.contains("-ada-tester-"), "{id}");
+    let created = json!({"valid": true, "issues": [], "id": id, "url": PULL_URL});
+    assert_eq!(result, created);
+    assert_eq!(s.folders(), 0, "the job removed its folder");
+    assert_eq!(s.writes().len(), 4);
+
+    // The polls do not count for the request limit (30 in 60 s).
+    let done = json!({"job": job, "state": "done", "status": 201, "result": created});
+    for _ in 0..40 {
+        let poll = s.get(&format!("/contributions/jobs/{job}")).await;
+        assert_eq!(poll, (200, done.clone()));
+    }
+    assert_eq!(s.get("/limits").await.0, 200);
+    assert_ne!(s.queue().await, job);
+
+    let missing = json!({"detail": "No such job"});
+    assert_eq!(s.get("/contributions/jobs/nope").await, (404, missing));
+}
+
+#[tokio::test]
+async fn a_job_that_fails_is_done_with_422_or_502_and_removes_its_folder() {
+    let s = site(false, |_| {}).await;
+    let mut row = example();
+    row[col("N_id")] = "999".into();
+    let job = {
+        let upload = form(&kit(&[row]), &ADA);
+        let (status, body) = s.post("/contributions", upload).await;
+        assert_eq!(status, 202, "{body}");
+        body["job"].as_str().unwrap().to_string()
+    };
+    let (status, result) = s.done(&job).await;
+    assert_eq!((status, &result["valid"]), (422, &json!(false)));
+    assert!(messages(&result).iter().any(|m| m.contains("N_id")));
+    assert_eq!(s.writes(), [""; 0]);
+    assert_eq!(s.folders(), 0);
+
+    // GitHub refuses the branch: no pull request.
+    let refused = json!({"message": "Validation Failed"});
+    s.github.lock().unwrap().faults = vec![("/git/refs", 422, vec![], refused)];
+    let job = s.queue().await;
+    let detail = "Could not open the review request. Nothing was submitted.";
+    assert_eq!(s.done(&job).await, (502, json!({"detail": detail})));
+    let writes = s.writes();
+    assert!(writes.last().unwrap().starts_with("DELETE "), "{writes:?}");
+    assert!(!writes.iter().any(|w| w.ends_with("/pulls")), "{writes:?}");
+    assert_eq!(s.folders(), 0);
+}
+
+#[tokio::test]
+async fn a_second_job_is_queued_while_the_first_runs() {
+    let s = site(false, |_| {}).await;
+    let hold = s.raw.gate.write().await;
+    let first = s.queue().await;
+    s.wait_for(&first, "running").await;
+    let second = s.queue().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let poll = async |job: &str| s.get(&format!("/contributions/jobs/{job}")).await;
+    let running = json!({"job": first, "state": "running"});
+    assert_eq!(poll(&first).await, (200, running));
+    let queued = json!({"job": second, "state": "queued"});
+    assert_eq!(poll(&second).await, (200, queued));
+    assert_eq!(s.folders(), 2, "one folder for each live job");
+    drop(hold);
+    assert_eq!(s.done(&first).await.0, 201);
+    assert_eq!(s.done(&second).await.0, 201);
+    assert_eq!(s.folders(), 0);
+}
+
+#[tokio::test]
+async fn over_the_waiting_cap_is_429_and_does_not_count_as_an_attempt() {
+    let s = site(false, |_| {}).await;
+    let hold = s.raw.gate.write().await;
+    // One job runs and 5 wait.
+    let mut jobs = Vec::new();
+    for _ in 0..6 {
+        jobs.push(s.queue().await);
+    }
+    let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
+    let detail = "Too many submissions wait on the server. Try again later.";
+    assert_eq!((status, body), (429, json!({"detail": detail})));
+    assert_eq!(s.folders(), 6, "the refused upload left no folder");
+    drop(hold);
+    for job in &jobs {
+        assert_eq!(s.done(job).await.0, 201);
+    }
+    assert_eq!(s.folders(), 0);
+    // 6 attempts counted, not 7: 4 more pass, then the client is at 10.
+    for _ in 0..4 {
+        let job = s.queue().await;
+        assert_eq!(s.done(&job).await.0, 201);
+    }
+    let (status, body) = s.post("/contributions", form(&starter(), &ADA)).await;
+    let detail = "Too many contributions from you. Try again later.";
+    assert_eq!((status, body), (429, json!({"detail": detail})));
+}
+
+#[tokio::test]
+async fn a_job_that_panics_is_done_with_502_and_a_job_expires() {
+    let jobs = Jobs::new(JOB_TTL);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_path_buf();
+    let id = jobs.start(&mut jobs.live(), dir, async { panic!("in the job") });
+    let state = async |jobs: &Jobs, id: &str| {
+        loop {
+            let body = jobs.get(id).unwrap();
+            if body["state"] == "done" {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let body = state(&jobs, &id).await;
+    let (status, result) = failure();
+    assert_eq!(
+        (&body["status"], &body["result"]),
+        (&json!(status), &result)
+    );
+    assert!(!folder.exists(), "the folder is removed after a panic");
+    // The slot is free again.
+    let next = jobs.start(&mut jobs.live(), tempfile::tempdir().unwrap(), async {
+        (201, json!({}))
+    });
+    assert_eq!(state(&jobs, &next).await["status"], 201);
+
+    let jobs = Jobs::new(Duration::ZERO);
+    let work = async { (201, json!({})) };
+    let id = jobs.start(&mut jobs.live(), tempfile::tempdir().unwrap(), work);
+    while jobs
+        .table
+        .lock()
+        .unwrap()
+        .get(&id)
+        .is_some_and(|j| !matches!(j, Job::Done { .. }))
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(jobs.get(&id).is_none(), "a job past its time to live");
 }
 
 /// The `detail` of pydantic 2 for the same input (`e.json(include_url=False)`
