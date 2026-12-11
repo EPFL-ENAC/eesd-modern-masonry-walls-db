@@ -21,7 +21,7 @@ the service.
 | `GET /` | `{"name", "version"}`: the name and the version of the crate |
 | `GET /healthz` | `{"status": "ok"}` |
 | `GET /limits` | `{"max_files", "max_file_bytes", "max_total_bytes"}` |
-| `POST /validate` | 200 `{"valid", "issues"}` |
+| `POST /validate` | 200 `{"valid", "issues"}`, with `"upload"` for a valid upload |
 | `POST /contributions` | 202 `{"job", "state": "queued"}` |
 | `GET /contributions/jobs/{job}` | 200 `{"job", "state"}`, then with `"status"` and `"result"` |
 
@@ -60,7 +60,8 @@ same as no value.
 Both POST routes take the request of the site's Submit page: multipart form
 fields `name`, `email`, `institution` (`orcid` and `note` are optional), or
 one JSON field `contributor`, and one `files` part per file, or one archive
-part.
+part. `/contributions` also takes a field `upload` in place of the `files`
+parts. See [Kept uploads](#kept-uploads).
 
 1. Limits. A body over the total cap plus 1 MiB gets 413. A client gets 429
    after 30 requests in 60 s on `/limits`, `/validate` and
@@ -80,7 +81,9 @@ part.
    answers 503 when it has no copy.
 4. `/contributions` only. Without GitHub credentials it answers 503. An
    invalid contributor gives 422, a refused upload gives 400, and an error
-   issue of the intake gives 422 with the report. An upload that passes the
+   issue of the intake gives 422 with the report. With a field `upload`, the
+   files are those of the ticket, and a ticket that the service does not
+   know gives 409. An upload that passes the
    intake becomes a job, and the answer is 202 with the id of the job. The
    job does the validator again and the next steps. See [Jobs](#jobs).
 5. Photos (`src/photos.rs`), only with the LFS client credentials. Without
@@ -122,6 +125,38 @@ submission with photos can take more than one minute.
   ends, also after a failure or a panic. A job that panics is done with 502.
 - The jobs are in the memory of the process. A restart loses the jobs that
   run or wait, and their polls then get 404. Use one replica.
+
+### Kept uploads
+
+The Submit page sends the files once. `/validate` keeps them, and
+`/contributions` uses them again.
+
+- `POST /validate` keeps the folder of an upload that passes the intake and
+  has no error issue. The answer is then
+  `{"valid": true, "issues": [...], "upload": "<ticket>"}`. The ticket is 16
+  bytes from the random source of the system, in URL-safe base64. For any
+  other upload, the service removes the folder and the answer has no
+  `upload` key.
+- `POST /contributions` takes the form field `upload=<ticket>` in place of
+  the `files` parts. The job runs on the kept files. The checks, the job and
+  the answers are those of a request that holds the same files.
+- A ticket works once. A ticket that is unknown, used or too old gives
+  `409 {"detail": "The checked files are no longer on the server. Send them again."}`.
+  That request does not count as a contribution of the client. The Submit
+  page then sends the files.
+- A request with `upload` and `files` gives
+  `400 {"detail": "Send 'upload' or 'files', not both"}`.
+- The service uses the ticket after the checks of the contributor. A 422 on
+  the contributor, the 400 above and the 429 of a client over 10
+  contributions in one hour keep the files. After that point each refusal
+  removes them, also the 429 of a full waiting list.
+- The service keeps an upload for 1800 s, and keeps 2 uploads at most. A
+  third one removes the oldest. The `/tmp` of the pod is limited.
+- The service removes the folder when the upload is too old, when another
+  one takes its place, and when the job ends, also after a failure or a
+  panic.
+- The kept uploads are in the memory of the process. After a restart, or on
+  another replica, the ticket is unknown: the answer is 409.
 
 ## The two validators
 

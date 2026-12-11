@@ -1,5 +1,7 @@
 //! The HTTP routes of the backend: `GET /`, `/healthz`, `/limits`,
 //! `POST /validate`, `POST /contributions` and `GET /contributions/jobs/{job}`.
+//! `/validate` keeps the files of a valid upload, and `/contributions` takes
+//! them back with the ticket: the browser sends the files once.
 //!
 //! The order of the checks, the status codes and the JSON bodies are those of
 //! the former Python backend, which used `enacit4r_contrib.api` with
@@ -44,6 +46,10 @@ const MAX_CLIENTS: usize = 10_000;
 const MAX_WAITING: usize = 5;
 /// How long a finished job stays readable (the library's `job_ttl`).
 const JOB_TTL: Duration = Duration::from_secs(3600);
+/// The pod's /tmp is limited: `/validate` keeps the files of a valid upload
+/// for this long, and keeps this many uploads. One more removes the oldest.
+const UPLOAD_TTL: Duration = Duration::from_secs(1800);
+const MAX_UPLOADS: usize = 2;
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;
 const MAX_FIELD_BYTES: usize = 1 << 20;
@@ -83,6 +89,7 @@ struct App {
     requests: Window,
     attempts: Window,
     jobs: Arc<Jobs>,
+    uploads: Arc<Uploads>,
 }
 
 /// A file of the base branch, kept for `ttl`. A failed refresh keeps the old
@@ -182,6 +189,87 @@ struct Jobs {
     ttl: Duration,
 }
 
+/// 16 bytes from the random source of the system, in URL-safe base64: the id
+/// of a job and the ticket of a kept upload must not be guessable.
+fn token() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the system gives random bytes");
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The files of an upload that `/validate` found valid, kept for
+/// `/contributions`. The folder is removed when the entry is dropped.
+struct Kept {
+    ticket: String,
+    dir: tempfile::TempDir,
+    bundle: Bundle,
+    /// The issues of the intake. The job adds those of the validator.
+    issues: Vec<Issue>,
+    at: Instant,
+}
+
+/// The kept uploads, oldest first, in this process. Replicas do not share
+/// them: a ticket that this process does not know gets 409, and the client
+/// sends the files again.
+struct Uploads {
+    kept: Mutex<VecDeque<Kept>>,
+    ttl: Duration,
+}
+
+impl Uploads {
+    fn new(ttl: Duration) -> Arc<Self> {
+        let kept = Mutex::default();
+        Arc::new(Uploads { kept, ttl })
+    }
+
+    /// The kept uploads, without those older than `ttl`.
+    fn live(&self) -> MutexGuard<'_, VecDeque<Kept>> {
+        let mut kept = self.kept.lock().unwrap();
+        kept.retain(|k| k.at.elapsed() < self.ttl);
+        kept
+    }
+
+    /// Keep an upload and return its ticket. Over the cap, the oldest upload
+    /// goes. A task removes the folder at the end of `ttl`, also when no
+    /// other request comes.
+    fn keep(
+        self: &Arc<Self>,
+        dir: tempfile::TempDir,
+        bundle: Bundle,
+        issues: Vec<Issue>,
+    ) -> String {
+        let ticket = token();
+        let entry = Kept {
+            ticket: ticket.clone(),
+            dir,
+            bundle,
+            issues,
+            at: Instant::now(),
+        };
+        {
+            let mut kept = self.live();
+            if kept.len() >= MAX_UPLOADS {
+                kept.pop_front();
+            }
+            kept.push_back(entry);
+        }
+        let uploads = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(uploads.ttl).await;
+            drop(uploads.live());
+        });
+        ticket
+    }
+
+    /// The upload of a ticket, once: None for a ticket that is unknown, used
+    /// or too old.
+    fn take(&self, ticket: &str) -> Option<Kept> {
+        let mut kept = self.live();
+        let at = kept.iter().position(|k| k.ticket == ticket)?;
+        kept.remove(at)
+    }
+}
+
 fn failure() -> (u16, Value) {
     let message = "Could not open the review request. Nothing was submitted.";
     (502, json!({"detail": message}))
@@ -214,11 +302,8 @@ impl Jobs {
         dir: tempfile::TempDir,
         work: impl Future<Output = (u16, Value)> + Send + 'static,
     ) -> String {
-        // The result holds the review URL, so the id must not be guessable:
-        // 16 bytes from the random source of the system.
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).expect("the system gives random bytes");
-        let id = URL_SAFE_NO_PAD.encode(bytes);
+        // The result holds the review URL, so the id must not be guessable.
+        let id = token();
         table.insert(id.clone(), Job::Queued);
         let (jobs, key) = (self.clone(), id.clone());
         tokio::spawn(async move {
@@ -289,6 +374,7 @@ pub fn router(cfg: Config) -> Router {
         requests: Window::new(RATE_LIMIT),
         attempts: Window::new(ATTEMPT_LIMIT),
         jobs: Jobs::new(JOB_TTL),
+        uploads: Uploads::new(UPLOAD_TTL),
         cfg,
     });
     Router::new()
@@ -556,6 +642,7 @@ async fn validate(
         Ok(read) => read,
         Err(r) => return r,
     };
+    let intake = issues.len();
     if !bundle.is_empty() {
         match check(&app, &bundle).await {
             Ok(found) => issues.extend(found),
@@ -566,7 +653,13 @@ async fn validate(
             }
         }
     }
-    Json(report(&issues)).into_response()
+    let mut body = report(&issues);
+    if !invalid(&issues) {
+        // The job of the contribution does the validator again.
+        issues.truncate(intake);
+        body["upload"] = json!(app.uploads.keep(dir, bundle, issues));
+    }
+    Json(body).into_response()
 }
 
 async fn contribute(
@@ -598,13 +691,30 @@ async fn contribute(
         Ok(form) => form,
         Err(r) => return r,
     };
+    let ticket = form.fields.remove("upload");
     let person = match contributor(std::mem::take(&mut form.fields)) {
         Ok(p) => p,
         Err(errors) => return detail(StatusCode::UNPROCESSABLE_ENTITY, errors),
     };
-    let (bundle, issues) = match intake(&app, form, dir.path()).await {
-        Ok(read) => read,
-        Err(r) => return r,
+    // With a ticket, the files are those that `/validate` kept. The ticket
+    // is used here, after the checks of the contributor: from here on, each
+    // refusal removes the files.
+    let (dir, bundle, issues) = match ticket {
+        None => match intake(&app, form, dir.path()).await {
+            Ok((bundle, issues)) => (dir, bundle, issues),
+            Err(r) => return r,
+        },
+        Some(_) if !form.parts.is_empty() || form.refused.is_some() => {
+            let message = "Send 'upload' or 'files', not both";
+            return detail(StatusCode::BAD_REQUEST, message);
+        }
+        Some(ticket) => match app.uploads.take(&ticket) {
+            Some(kept) => (kept.dir, kept.bundle, kept.issues),
+            None => {
+                let message = "The checked files are no longer on the server. Send them again.";
+                return detail(StatusCode::CONFLICT, message);
+            }
+        },
     };
     if invalid(&issues) {
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(report(&issues))).into_response();
