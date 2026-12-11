@@ -33,7 +33,9 @@ jobs:
       skip_vulnerability_scan: false
       org: epfl-eesd
       repo: modernmasonrydatabase
-      build_context: '["./backend", "./frontend"]'
+      # backend-rs is the Rust port of the backend. Its image is built on each
+      # deploy; an overlay runs it only when its kustomization lists the image.
+      build_context: '["./backend", "./backend-rs", "./frontend"]'
       # lfs: sets the ENAC-IT LFS header (from .lfsconfig) that fetch-data.sh reuses.
       lfs: true
       # The dataset comes from EPFL-ENAC/eesd-modern-masonry-walls-data, photos included.
