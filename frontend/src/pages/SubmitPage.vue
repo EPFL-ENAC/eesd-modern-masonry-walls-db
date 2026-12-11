@@ -219,7 +219,7 @@
             {{ t('submit.receipt', { id: receipt.id }) }}
             <a :href="receipt.url" target="_blank" rel="noopener">{{ t('submit.reviewLink') }}</a>
           </p>
-          <p class="submit-note">{{ t('submit.note', { repo: REPO_NAME }) }}</p>
+          <p class="submit-note">{{ t('submit.note', { repo: DATA_REPO_NAME }) }}</p>
         </form>
       </div>
 
@@ -342,6 +342,8 @@ const { t } = useI18n()
 // Open question 2: submissions become review requests on this repository.
 const REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-db'
 const REPO = `https://github.com/${REPO_NAME}`
+// A submission becomes a review request on the data repository.
+const DATA_REPO_NAME = 'EPFL-ENAC/eesd-modern-masonry-walls-data'
 const CONTACT = 'enacit4research@epfl.ch'
 // Required: the columns every specimen in the database fills (open question 2); N_id is the curator's.
 // Reference may stay empty: the curator completes it.
