@@ -107,6 +107,9 @@ def request_limits(
     seen: dict[str, deque[float]] = defaultdict(deque)
 
     def check(request: Request) -> None:
+        # The Submit page asks for its job every few seconds: not counted.
+        if request.method == "GET" and "/contributions/jobs/" in request.url.path:
+            return
         now = time.monotonic()
         if len(seen) > max_clients:
             prune(seen, now - window)
@@ -317,6 +320,9 @@ def contribution_routes(
             max_files=settings.contributions_max_files,
             max_file_bytes=settings.contributions_max_file_bytes,
             max_total_bytes=settings.contributions_max_total_bytes,
+            # The proxy in front of the site cuts a request after 60 seconds:
+            # the submission runs as a job that the Submit page polls.
+            background=True,
             **files,
         )
     )

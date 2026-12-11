@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import csv
 import hashlib
@@ -100,6 +101,18 @@ def _client(repo=None, calls=None, lfs=None, **values) -> httpx.AsyncClient:
     )
 
 
+async def _submit(c: httpx.AsyncClient, **form) -> httpx.Response:
+    """POST /contributions, then the answer of its job when the server starts one."""
+    r = await c.post("/contributions", **form)
+    if r.status_code != 202:
+        return r
+    while True:
+        job = (await c.get(f"/contributions/jobs/{r.json()['job']}")).json()
+        if job["state"] == "done":
+            return httpx.Response(job["status"], json=job["result"])
+        await asyncio.sleep(0.01)
+
+
 def _files(bundle: dict[str, bytes]) -> list:
     return [("files", (f"masonry_walls/{p}", data)) for p, data in bundle.items()]
 
@@ -110,7 +123,7 @@ async def test_validate_and_contribute_open_a_pr(tmp_path):
         r = await c.post("/validate", files=_files(_kit()))
         assert r.status_code == 200
         assert r.json()["valid"] is True
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit()))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_kit()))
     assert r.status_code == 201, r.text
     id_ = r.json()["id"]
     assert len(repo.pulls) == 1
@@ -147,7 +160,7 @@ async def test_filled_n_id_is_refused():
     row[COL["N_id"]] = "999"
     repo = FakeRepo()
     async with _client(repo) as c:
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit(row)))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_kit(row)))
     assert r.status_code == 422
     assert any("N_id" in i["message"] for i in r.json()["issues"]), r.text
     assert repo.pulls == []
@@ -156,7 +169,7 @@ async def test_filled_n_id_is_refused():
 async def test_no_credentials_closes_contributions_only():
     async with _client() as c:
         assert (await c.post("/validate", files=_files(_kit()))).status_code == 200
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit()))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_kit()))
     assert r.status_code == 503
 
 
@@ -173,7 +186,7 @@ async def test_photos_are_skipped_not_committed():
     bundle = _kit(_example()) | {"07_fig_setup/fig_setup_SW0.1-new.jpg": b"\xff\xd8"}
     person = {"name": "Ada", "email": "ada@example.org", "institution": "EPFL"}
     async with _client(repo) as client:
-        r = await client.post("/contributions", files=_files(bundle), data=person)
+        r = await _submit(client, files=_files(bundle), data=person)
     assert r.status_code == 201
     skipped = [i for i in r.json()["issues"] if i["file"].startswith("07_")]
     assert [i["severity"] for i in skipped] == ["warning"]
@@ -185,6 +198,19 @@ async def test_requests_are_limited():
         codes = [(await c.post("/validate")).status_code for _ in range(31)]
     assert codes[:30] == [200] * 30
     assert codes[30] == 429
+
+
+async def test_a_submission_is_a_job_and_its_polls_are_not_limited():
+    async with _client(FakeRepo()) as c:
+        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_kit()))
+        assert r.status_code == 202, r.text
+        url = f"/contributions/jobs/{r.json()['job']}"
+        codes = [(await c.get(url)).status_code for _ in range(40)]
+        assert codes == [200] * 40
+        while (job := (await c.get(url)).json())["state"] != "done":
+            await asyncio.sleep(0.01)
+    assert job["status"] == 201
+    assert job["result"]["url"]
 
 
 def test_idle_clients_are_pruned():
@@ -301,7 +327,7 @@ async def test_photos_go_to_lfs_and_the_pr_holds_pointers(tmp_path):
     async with _client(repo, lfs=_lfs(sso, server)) as c:
         r = await c.post("/validate", files=_files(bundle))
         assert r.json() == {"valid": True, "issues": []}, r.text
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(bundle))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(bundle))
     assert r.status_code == 201, r.text
     sub = f"submissions/{r.json()['id']}"
     files = repo.commits[0]["files"]
@@ -340,7 +366,7 @@ async def test_an_untracked_photo_stops_the_submission():
     )
     repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
     async with _client(repo, lfs=_lfs(sso, server)) as c:
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_photo_kit()))
     assert r.status_code == 502
     assert repo.commits == [] and server.objects == {}
 
@@ -400,7 +426,7 @@ async def test_photo_files_stay_on_disk_and_are_removed(tmp_path, monkeypatch):
         r = await c.post("/validate", files=_files(bad))
         # The photo check still reads each photo.
         assert {"message": "not a JPG image"}.items() <= r.json()["issues"][0].items()
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_photo_kit()))
         assert r.status_code == 201, r.text
     # The checker read each photo once, on its own, in both requests.
     photos = Counter(p for p in reads if "fig_" in p)
@@ -415,7 +441,7 @@ async def test_an_untracked_photo_leaves_no_file(tmp_path, monkeypatch):
     )
     repo = FakeRepo(branches={"dev": {".gitattributes": no_webp}})
     async with _client(repo, lfs=_lfs(FakeSso(), FakeLfs())) as c:
-        r = await c.post("/contributions", data=CONTRIBUTOR, files=_files(_photo_kit()))
+        r = await _submit(c, data=CONTRIBUTOR, files=_files(_photo_kit()))
     assert r.status_code == 502
     assert list(tmp_path.iterdir()) == []
 
