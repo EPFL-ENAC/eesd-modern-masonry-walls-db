@@ -24,7 +24,10 @@ export type Contributor = {
 
 // 'server': the server died, timed out or answered a 5xx or a body that is not
 // JSON. The page then gives the contact address.
-export type Failure = { kind: 'error'; status: number; message: string } | { kind: 'server' }
+// 'lost': the server does not know the job of a submission (it restarted, or
+// the job expired). The contributor sends the files again.
+export type Failure =
+  { kind: 'error'; status: number; message: string } | { kind: 'server' } | { kind: 'lost' }
 export type CheckResult = { kind: 'ok'; valid: boolean; issues: Issue[] } | Failure
 export type SubmitResult =
   | { kind: 'ok'; id: string; url: string; issues: Issue[] }
@@ -98,7 +101,14 @@ function form(files: PickedFile[], fields: Record<string, string> = {}) {
   return f
 }
 
-type Body = { valid?: boolean; issues?: Issue[]; id?: string; url?: string; detail?: unknown }
+type Body = {
+  valid?: boolean
+  issues?: Issue[]
+  id?: string
+  url?: string
+  detail?: unknown
+  job?: unknown
+}
 
 /** The upload limits of the server (its settings). */
 export type Limits = { max_files: number; max_file_bytes: number; max_total_bytes: number }
@@ -130,8 +140,14 @@ export function overLimit(
   return total > l.max_total_bytes ? { kind: 'total' } : null
 }
 
-/** Bytes sent so far and in total, while the browser uploads the files. */
-export type Progress = (sent: number, total: number) => void
+/** What a submission job does on the server: it waits for another one, or it runs. */
+export type JobState = 'queued' | 'running'
+
+/**
+ * Bytes sent so far and in total, while the browser uploads the files. After the
+ * upload of a submission that runs as a job, `state` tells what the server does.
+ */
+export type Progress = (sent: number, total: number, state?: JobState) => void
 
 type Reply = { status: number; body: Body } | null
 
@@ -206,12 +222,8 @@ export async function validate(files: PickedFile[], onProgress?: Progress): Prom
   return failure(status, body)
 }
 
-export async function submit(
-  files: PickedFile[],
-  contributor: Contributor,
-  onProgress?: Progress
-): Promise<SubmitResult> {
-  const r = await post('/contributions', form(files, contributor), onProgress)
+/** The result of a submission, from the answer of the server. */
+function submitted(r: Reply): SubmitResult {
   if (!r) return SERVER
   const { status, body } = r
   if (status === 201) {
@@ -219,4 +231,83 @@ export async function submit(
   }
   if (status === 422 && Array.isArray(body.issues)) return { kind: 'issues', issues: body.issues }
   return failure(status, body)
+}
+
+const POLL_MS = 3000
+const POLL_FAILURES = 10
+const POLL_MAX_MS = 30 * 60 * 1000
+
+/** Waits `ms`, or less when the signal aborts. */
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done) => {
+    const stop = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
+      done()
+    }
+    const timer = setTimeout(stop, ms)
+    signal?.addEventListener('abort', stop)
+  })
+
+type Job = { state?: unknown; status?: unknown; result?: unknown }
+
+/** Asks for the job until it is done, then gives the result of its answer. */
+async function poll(
+  job: string,
+  onState: (state: JobState) => void,
+  signal?: AbortSignal
+): Promise<SubmitResult> {
+  const end = Date.now() + POLL_MAX_MS
+  // A network error, a 429 or a 5xx: the job can still run, so the poll continues.
+  for (let failures = 0; failures < POLL_FAILURES && Date.now() < end;) {
+    await sleep(POLL_MS, signal)
+    // The caller left: nobody reads this result.
+    if (signal?.aborted) return SERVER
+    let j: Job | null = null
+    try {
+      const r = await fetch(`${BASE}/contributions/jobs/${encodeURIComponent(job)}`, { signal })
+      if (r.status === 404) return { kind: 'lost' }
+      if (r.status === 200) j = (await r.json()) as Job | null
+    } catch {
+      // counted below
+    }
+    if (j?.state === 'done' && typeof j.status === 'number') {
+      return submitted(reply(j.status, j.result))
+    }
+    if (j?.state === 'queued' || j?.state === 'running') {
+      failures = 0
+      onState(j.state)
+    } else {
+      failures++
+    }
+  }
+  return SERVER
+}
+
+/**
+ * Sends a submission. The server answers with the result, or with a job (202)
+ * that this function polls until it is done: the result is the same.
+ * The signal stops the poll (the upload continues).
+ */
+export async function submit(
+  files: PickedFile[],
+  contributor: Contributor,
+  onProgress?: Progress,
+  signal?: AbortSignal
+): Promise<SubmitResult> {
+  // The last upload progress, given again with each job state.
+  let bytes = 0
+  const r = await post(
+    '/contributions',
+    form(files, contributor),
+    onProgress &&
+      ((sent, total) => {
+        bytes = total
+        onProgress(sent, total)
+      })
+  )
+  if (r?.status === 202 && typeof r.body.job === 'string') {
+    return poll(r.body.job, (state) => onProgress?.(bytes, bytes, state), signal)
+  }
+  return submitted(r)
 }
