@@ -440,7 +440,10 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_server_error_that_stays_stops_the_upload() {
         let (out, seen) = store_one(9).await;
-        assert_eq!(out, Err("LFS verify answered 503 Service Unavailable".into()));
+        assert_eq!(
+            out,
+            Err("LFS verify answered 503 Service Unavailable".into())
+        );
         assert_eq!(seen.lock().unwrap().puts.len(), 4, "1 try and 3 more");
     }
 
