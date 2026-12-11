@@ -1,5 +1,8 @@
 # EESD Modern Masonry Walls DB
 
+> Note: this branch keeps the Python backend. `dev` and `main` use the Rust
+> backend. Read [SWITCH_TO_RUST.md](SWITCH_TO_RUST.md).
+
 A database of in-plane shear-compression tests on modern unreinforced masonry
 walls, collected by EPFL's Earthquake Engineering and Structural Dynamics lab
 (EESD): wall and material properties, test setup, force-displacement curves,
@@ -106,21 +109,21 @@ It compares the contribution with the dataset at `DATASET_PATH` on
 
 The backend reads these environment variables.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `CONTRIBUTIONS_REPO` | `EPFL-ENAC/eesd-modern-masonry-walls-data` | Repository that receives the PRs. |
-| `CONTRIBUTIONS_BASE` | `dev` | Branch the PRs target: `dev` for the dev site, `main` for prod. The validator reads the dataset from it. |
-| `DATASET_PATH` | `data/ModernMasonryDatabase_EIA_Database.csv` | Path of the Database CSV in that repository. |
-| `CONTRIBUTIONS_REVIEWERS` | empty | GitHub logins to ask for review, separated by commas. |
-| `CONTRIBUTIONS_MAX_OPEN` | `25` | Open contribution PRs above which new ones get a 429. |
-| `GITHUB_APP_ID` | none | GitHub App ID. |
-| `GITHUB_APP_PRIVATE_KEY` | none | GitHub App private key (PEM). |
-| `GITHUB_APP_INSTALLATION_ID` | none | GitHub App installation ID on the repository. |
-| `GITHUB_TOKEN` | none | A token to use instead of the App. |
-| `LFS_CLIENT_ID` | none | Keycloak client of the Git LFS server that may write (`lfs:EPFL-ENAC:write`). |
-| `LFS_CLIENT_SECRET` | none | Its secret. |
-| `LFS_URL` | the `.lfsconfig` URL of the data repository | Git LFS endpoint of the data repository. |
-| `LFS_TOKEN_URL` | the token endpoint of `enac-it-sso2.epfl.ch` (realm EPFL) | Keycloak token endpoint. |
+| Variable                     | Default                                                   | Meaning                                                                                                  |
+| ---------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `CONTRIBUTIONS_REPO`         | `EPFL-ENAC/eesd-modern-masonry-walls-data`                | Repository that receives the PRs.                                                                        |
+| `CONTRIBUTIONS_BASE`         | `dev`                                                     | Branch the PRs target: `dev` for the dev site, `main` for prod. The validator reads the dataset from it. |
+| `DATASET_PATH`               | `data/ModernMasonryDatabase_EIA_Database.csv`             | Path of the Database CSV in that repository.                                                             |
+| `CONTRIBUTIONS_REVIEWERS`    | empty                                                     | GitHub logins to ask for review, separated by commas.                                                    |
+| `CONTRIBUTIONS_MAX_OPEN`     | `25`                                                      | Open contribution PRs above which new ones get a 429.                                                    |
+| `GITHUB_APP_ID`              | none                                                      | GitHub App ID.                                                                                           |
+| `GITHUB_APP_PRIVATE_KEY`     | none                                                      | GitHub App private key (PEM).                                                                            |
+| `GITHUB_APP_INSTALLATION_ID` | none                                                      | GitHub App installation ID on the repository.                                                            |
+| `GITHUB_TOKEN`               | none                                                      | A token to use instead of the App.                                                                       |
+| `LFS_CLIENT_ID`              | none                                                      | Keycloak client of the Git LFS server that may write (`lfs:EPFL-ENAC:write`).                            |
+| `LFS_CLIENT_SECRET`          | none                                                      | Its secret.                                                                                              |
+| `LFS_URL`                    | the `.lfsconfig` URL of the data repository               | Git LFS endpoint of the data repository.                                                                 |
+| `LFS_TOKEN_URL`              | the token endpoint of `enac-it-sso2.epfl.ch` (realm EPFL) | Keycloak token endpoint.                                                                                 |
 
 Contributions open when all three `GITHUB_APP_*` variables are set, or
 `GITHUB_TOKEN`. Without them, `/api/contributions` answers 503 and
@@ -142,22 +145,22 @@ Corrections and contribution reviews happen in the data repository. Its
 
 ## Troubleshooting
 
-| Symptom | Fix |
-| --- | --- |
-| Photos are broken, or are ~130-byte text files | `make data` ran with `SKIP_LFS=1`, or git-lfs is not installed. Install git-lfs and run `make data` again. |
-| `Cannot find module '../assets/data/specimens.json'` | Run `make data`. |
-| `convert-data: … has no UTF-8 BOM`, or a header with `?` | The CSV came from Excel's "Save as": save it again as "CSV UTF-8", or write it with `export-csv.py`. |
-| `Database.csv must start with its "#1, #2…" row` | Same: Excel kept the title row of the sheet. |
-| `specimen N: "F-d data" is Yes but 02_fd_curve lacks its file` (or the reverse) | A flag and the files disagree: fix the CSV or the folder. |
-| `…: no specimen N in the database` | A file for a test the table doesn't have: a leftover template, or a renumbered test. |
-| `N photo web versions missing` | `make -C frontend optimize-images`. |
+| Symptom                                                                         | Fix                                                                                                        |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Photos are broken, or are ~130-byte text files                                  | `make data` ran with `SKIP_LFS=1`, or git-lfs is not installed. Install git-lfs and run `make data` again. |
+| `Cannot find module '../assets/data/specimens.json'`                            | Run `make data`.                                                                                           |
+| `convert-data: … has no UTF-8 BOM`, or a header with `?`                        | The CSV came from Excel's "Save as": save it again as "CSV UTF-8", or write it with `export-csv.py`.       |
+| `Database.csv must start with its "#1, #2…" row`                                | Same: Excel kept the title row of the sheet.                                                               |
+| `specimen N: "F-d data" is Yes but 02_fd_curve lacks its file` (or the reverse) | A flag and the files disagree: fix the CSV or the folder.                                                  |
+| `…: no specimen N in the database`                                              | A file for a test the table doesn't have: a leftover template, or a renumbered test.                       |
+| `N photo web versions missing`                                                  | `make -C frontend optimize-images`.                                                                        |
 
 ## Deploy
 
-| Git ref | Environment | URL |
-| --- | --- | --- |
-| `dev` branch | dev | https://modernmasonrydb-dev.epfl.ch |
-| `v*.*.*` tag (release-please PR on `main`) | prod | https://modernmasonrydatabase.epfl.ch |
+| Git ref                                    | Environment | URL                                   |
+| ------------------------------------------ | ----------- | ------------------------------------- |
+| `dev` branch                               | dev         | https://modernmasonrydb-dev.epfl.ch   |
+| `v*.*.*` tag (release-please PR on `main`) | prod        | https://modernmasonrydatabase.epfl.ch |
 
 [`deploy.yml`](.github/workflows/deploy.yml) builds both images and points the
 overlays in
