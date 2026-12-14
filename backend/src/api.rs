@@ -50,6 +50,11 @@ const JOB_TTL: Duration = Duration::from_secs(3600);
 /// for this long, and keeps this many uploads. One more removes the oldest.
 const UPLOAD_TTL: Duration = Duration::from_secs(1800);
 const MAX_UPLOADS: usize = 2;
+/// The checks of the validator that run at the same time, for `/validate`
+/// and for the jobs together. One check holds one CSV in memory, up to
+/// 101 MiB for a CSV at the caps, and the pod has 512 MiB. A request over
+/// this number waits: its files are on disk.
+const MAX_CHECKS: usize = 2;
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;
 const MAX_FIELD_BYTES: usize = 1 << 20;
@@ -90,6 +95,8 @@ struct App {
     attempts: Window,
     jobs: Arc<Jobs>,
     uploads: Arc<Uploads>,
+    /// One permit for each check that runs: see `MAX_CHECKS`.
+    checks: tokio::sync::Semaphore,
 }
 
 /// A file of the base branch, kept for `ttl`. A failed refresh keeps the old
@@ -375,6 +382,7 @@ pub fn router(cfg: Config) -> Router {
         attempts: Window::new(ATTEMPT_LIMIT),
         jobs: Jobs::new(JOB_TTL),
         uploads: Uploads::new(UPLOAD_TTL),
+        checks: tokio::sync::Semaphore::new(MAX_CHECKS),
         cfg,
     });
     Router::new()
@@ -602,7 +610,9 @@ async fn intake(app: &Arc<App>, form: Form, dir: &Path) -> Result<(Bundle, Vec<I
 }
 
 /// The issues of the validator, with the reference dataset of the base branch.
+/// `MAX_CHECKS` checks run at the same time, and the next ones wait here.
 async fn check(app: &App, bundle: &Bundle) -> Result<Vec<Issue>, Error> {
+    let _permit = app.checks.acquire().await?;
     let references = app.references.get(&app.client).await?;
     let dataset = app.dataset.get(&app.client).await?;
     let bundle = bundle.clone();

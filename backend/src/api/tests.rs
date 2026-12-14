@@ -23,6 +23,8 @@ struct Raw {
     down: AtomicBool,
     /// A test that holds `write` blocks each answer.
     gate: tokio::sync::RwLock<()>,
+    /// A test that holds `write` blocks each answer with the Database CSV.
+    dataset_gate: tokio::sync::RwLock<()>,
 }
 
 struct Site {
@@ -56,6 +58,10 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
     let serve = async |State(raw): State<Arc<Raw>>, uri: axum::http::Uri| {
         raw.loads.fetch_add(1, Ordering::SeqCst);
         let _open = raw.gate.read().await;
+        let _dataset = match uri.path().ends_with(validate::DATABASE_CSV) {
+            true => Some(raw.dataset_gate.read().await),
+            false => None,
+        };
         let path = uri.path().strip_prefix("/owner/name/main/data/");
         match (raw.down.load(Ordering::SeqCst), path) {
             (false, Some(path)) => std::fs::read(data().join(path)).unwrap().into_response(),
@@ -586,6 +592,36 @@ async fn a_second_job_is_queued_while_the_first_runs() {
     assert_eq!(s.done(&first).await.0, 201);
     assert_eq!(s.done(&second).await.0, 201);
     assert_eq!(s.folders(), 0);
+}
+
+/// Each check loads the References CSV, then the Database CSV (no cache
+/// here). The fake holds the Database CSV, so the loads tell how many checks
+/// have started.
+#[tokio::test]
+async fn two_checks_run_at_a_time_and_the_third_waits() {
+    let s = site(false, |c| c.dataset_ttl = Duration::ZERO).await;
+    let loads = || s.raw.loads.load(Ordering::SeqCst);
+    let hold = s.raw.dataset_gate.write().await;
+    let post = || s.post("/validate", form(&starter(), &[]));
+    let control = async {
+        // The first check waits for the Database CSV (loads 1 and 2). The
+        // second has its References CSV (load 3) and waits for the first.
+        for _ in 0..4000 {
+            if loads() == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The third check has no permit: it loads nothing.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(loads(), 3, "the third check started");
+        drop(hold);
+    };
+    let (first, second, third, ()) = tokio::join!(post(), post(), post(), control);
+    for (status, body) in [first, second, third] {
+        assert_eq!((status, &body["valid"]), (200, &json!(true)), "{body}");
+    }
+    assert_eq!(loads(), 6, "the third check ran after the first two");
 }
 
 #[tokio::test]

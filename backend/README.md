@@ -71,7 +71,7 @@ parts. See [Kept uploads](#kept-uploads).
    More caps are constants of the code: a CSV is 16 MiB and 1 000 000
    cells at most, a photo is 50 megapixels at most, the decoded pixels of a
    PNG are 80 MB at most, and a Git LFS pointer is 1024 bytes at most (see
-   steps 3 and 5).
+   steps 3 and 5). The service runs 2 checks of the validator at a time.
 2. Intake (`src/upload.rs`). Each `files` part goes to a file in a temporary
    folder while it arrives. A `.zip`, `.tar.gz` or `.tgz` part is expanded one
    entry at a time, then removed. The rules are those of
@@ -142,6 +142,13 @@ parts. See [Kept uploads](#kept-uploads).
    failure gives 502 and removes the branch.
 
 The CPU work (archives, validator, photos, hashes) runs on blocking threads.
+
+The service runs 2 checks of the validator at the same time (`MAX_CHECKS`),
+for `/validate` and for the jobs together. One check holds one CSV in
+memory, up to 101 MiB for a CSV at the caps. A request over this number is
+not refused: it waits for a check to end, with its files on disk. The wait
+has no time limit of its own, and the intake of the uploads has no such
+limit.
 
 ### Jobs
 
@@ -270,6 +277,8 @@ differ.
   only.
 - A PNG whose decoded pixels are over 80 MB is refused by the validator and
   by the decode. Pillow and `mmw_data.validate` have no such cap.
+- The service runs 2 checks of the validator at the same time, and the
+  next ones wait.
 - A file over 1024 bytes that starts with the first line of a Git LFS
   pointer is not a pointer. `mmw_data.validate` reads it whole and takes it
   as a pointer.
