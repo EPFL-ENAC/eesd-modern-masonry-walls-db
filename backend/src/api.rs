@@ -50,6 +50,14 @@ const JOB_TTL: Duration = Duration::from_secs(3600);
 /// for this long, and keeps this many uploads. One more removes the oldest.
 const UPLOAD_TTL: Duration = Duration::from_secs(1800);
 const MAX_UPLOADS: usize = 2;
+/// The permits of the heavy work of the process: the memory budget of a pod
+/// of 512 MiB. A check of the validator takes 1 permit: 112 MiB for a CSV at
+/// the caps, and more when the issues hold long values (the README has the
+/// numbers). The photo conversion of a job takes all of them (up to 418 MiB
+/// for one photo at the caps). So two checks run at the same time, or one
+/// photo conversion alone. Work without a permit waits: its files are on
+/// disk.
+const HEAVY_PERMITS: u32 = 2;
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;
 const MAX_FIELD_BYTES: usize = 1 << 20;
@@ -76,6 +84,27 @@ pub struct Config {
     /// one). The default decodes once per width, as Pillow did in the former
     /// Python backend.
     pub decode_once: bool,
+    /// See `PhotoGate`.
+    #[cfg(test)]
+    pub photo_gate: Arc<PhotoGate>,
+}
+
+/// A hook of the tests: a test that holds `lock` stops each job when it has
+/// the permits of its photo conversion, before the conversion. `arrived`
+/// counts the jobs that got there.
+#[cfg(test)]
+#[derive(Default)]
+pub struct PhotoGate {
+    pub arrived: std::sync::atomic::AtomicUsize,
+    pub lock: tokio::sync::RwLock<()>,
+}
+
+#[cfg(test)]
+impl PhotoGate {
+    async fn hold(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.arrived.fetch_add(1, Ordering::SeqCst);
+        self.lock.read().await
+    }
 }
 
 struct App {
@@ -90,6 +119,8 @@ struct App {
     attempts: Window,
     jobs: Arc<Jobs>,
     uploads: Arc<Uploads>,
+    /// See `HEAVY_PERMITS`.
+    heavy: tokio::sync::Semaphore,
 }
 
 /// A file of the base branch, kept for `ttl`. A failed refresh keeps the old
@@ -375,6 +406,7 @@ pub fn router(cfg: Config) -> Router {
         attempts: Window::new(ATTEMPT_LIMIT),
         jobs: Jobs::new(JOB_TTL),
         uploads: Uploads::new(UPLOAD_TTL),
+        heavy: tokio::sync::Semaphore::new(HEAVY_PERMITS as usize),
         cfg,
     });
     Router::new()
@@ -602,7 +634,9 @@ async fn intake(app: &Arc<App>, form: Form, dir: &Path) -> Result<(Bundle, Vec<I
 }
 
 /// The issues of the validator, with the reference dataset of the base branch.
+/// A check takes one permit of `HEAVY_PERMITS`, and waits here for it.
 async fn check(app: &App, bundle: &Bundle) -> Result<Vec<Issue>, Error> {
+    let _permit = app.heavy.acquire().await?;
     let references = app.references.get(&app.client).await?;
     let dataset = app.dataset.get(&app.client).await?;
     let bundle = bundle.clone();
@@ -809,7 +843,16 @@ async fn submit(
             let patterns = lfs::patterns(&String::from_utf8(text)?);
             let (d, once) = (dir.to_path_buf(), cfg.decode_once);
             let web = move || with_web_versions(bundle, &d, once);
+            // Every permit: no check runs beside the conversion. The job
+            // holds no permit here (its check is done), so it cannot block
+            // itself.
+            let alone = app.heavy.acquire_many(HEAVY_PERMITS).await?;
+            #[cfg(test)]
+            let held = cfg.photo_gate.hold().await;
             let (bundle, timing) = tokio::task::spawn_blocking(web).await??;
+            #[cfg(test)]
+            drop(held);
+            drop(alone);
             photos = start.elapsed();
             eprintln!("timing: photos {photos:?} ({timing:?})");
             // A photo that no pattern tracks must not go into git as a file.
