@@ -55,6 +55,10 @@ const MAX_PHOTO_BYTES: u64 = 20 << 20;
 /// dataset is 227 KB. The validator holds a CSV whole in memory, and a CSV of
 /// hundreds of MiB takes the memory of the pod.
 const MAX_CSV_BYTES: u64 = 16 << 20;
+/// The most cells of a CSV of a submission. The largest CSV of the dataset
+/// has 27 020 cells. A row and a cell each cost 24 bytes or more, so the
+/// bytes alone are no limit: 16 MiB of `1,2` lines took 672 MiB.
+const MAX_CSV_CELLS: usize = 1_000_000;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
@@ -177,6 +181,12 @@ fn is_float(v: &str) -> bool {
 /// `list(csv.reader(io.StringIO(text)))`: the "excel" dialect, lines split at
 /// `\n` only. A blank line gives an empty row. `Err` where Python raises.
 fn parse(text: &str) -> Result<Vec<Vec<String>>, String> {
+    Ok(parse_capped(text, usize::MAX)?.expect("no cap"))
+}
+
+/// `parse`, or None when the text has more than `max_cells` cells. A row
+/// without a cell counts as one cell.
+fn parse_capped(text: &str, max_cells: usize) -> Result<Option<Vec<Vec<String>>>, String> {
     #[derive(PartialEq)]
     enum State {
         StartRecord,
@@ -191,6 +201,7 @@ fn parse(text: &str) -> Result<Vec<Vec<String>>, String> {
     let mut fields: Vec<String> = Vec::new();
     let mut field = String::new();
     let mut len = 0;
+    let mut cells = 0usize;
     let mut state = StartRecord;
     for line in text.split_inclusive('\n') {
         // None is the end of the line.
@@ -246,16 +257,39 @@ fn parse(text: &str) -> Result<Vec<Vec<String>>, String> {
             if save {
                 fields.push(std::mem::take(&mut field));
                 len = 0;
+                // The cells of the open row count too.
+                if cells + fields.len() > max_cells {
+                    return Ok(None);
+                }
             }
         }
         if state == StartRecord {
+            cells += fields.len().max(1);
             rows.push(std::mem::take(&mut fields));
+        }
+        if cells > max_cells {
+            return Ok(None);
         }
     }
     // The text ends inside a quoted field: Python closes the field.
     if state == InQuoted {
         fields.push(field);
         rows.push(fields);
+    }
+    Ok(Some(rows))
+}
+
+/// The rows of a CSV of the submission. A CSV over `MAX_CSV_CELLS` gets an
+/// issue, and None tells the caller to skip its checks.
+fn submitted_rows(
+    text: &str,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Result<Option<Vec<Vec<String>>>, String> {
+    let rows = parse_capped(text, MAX_CSV_CELLS)?;
+    if rows.is_none() {
+        let message = format!("CSV too large: more than {MAX_CSV_CELLS} cells");
+        issues.push(issue(message, path));
     }
     Ok(rows)
 }
@@ -543,7 +577,9 @@ fn check_references(
         issues.push(issue("not UTF-8: save it as CSV UTF-8", f));
         return Ok(ids);
     };
-    let rows = parse(text)?;
+    let Some(rows) = submitted_rows(text, f, issues)? else {
+        return Ok(ids);
+    };
     let stripped = |r: &[String]| r.iter().map(|c| strip(c).to_string()).collect::<Vec<_>>();
     let head = stripped(rows.first().map_or(&[], |r| r));
     let want = ds.ref_header.as_ref().filter(|h| !h.is_empty());
@@ -598,7 +634,9 @@ fn check_database(
         issues.push(issue("not UTF-8: save it as CSV UTF-8", f));
         return Ok(None);
     };
-    let rows = parse(text)?;
+    let Some(rows) = submitted_rows(text, f, issues)? else {
+        return Ok(None);
+    };
     for (i, wanted) in ds.header.iter().enumerate() {
         for (j, want) in wanted.iter().enumerate() {
             let have = rows.get(i).and_then(|r| r.get(j)).map_or("", |c| c);
@@ -885,7 +923,9 @@ fn check_curve(path: &str, data: &[u8], issues: &mut Vec<Issue>) -> Result<(), S
         issues.push(issue("not UTF-8", path));
         return Ok(());
     };
-    let rows = parse(text)?;
+    let Some(rows) = submitted_rows(text, path, issues)? else {
+        return Ok(());
+    };
     let filled: Vec<&Vec<String>> = rows.iter().filter(|r| !blank(r)).collect();
     let header = filled.first().map(|r| r.iter().map(|c| strip(c)));
     if !header.is_some_and(|h| h.eq(CURVE_HEADER)) {

@@ -85,6 +85,13 @@ parts. See [Kept uploads](#kept-uploads).
      validator reads the size before the content. It does not read a larger
      CSV, and gives the error issue `CSV too large: N MiB (max 16 MiB)` on
      that file. The checks that need the content of that file do not run.
+   - A CSV of the submission has 1 000 000 cells at most. A row without a
+     cell counts as one cell. The largest CSV of the dataset has 27 020
+     cells. The bytes alone do not limit the memory: 16 MiB of `1,2` lines
+     took 672 MiB in the reader, and takes 101 MiB with this cap. The reader
+     stops at the cap and gives the error issue
+     `CSV too large: more than 1000000 cells`. The checks of that file do
+     not run.
    - A photo is 50 megapixels at most (width x height). The largest photo of
      the dataset is 8177 x 4921 (40.2 megapixels). The validator reads the
      size from the header only: the IHDR chunk of a PNG, the SOF segment of a
@@ -237,8 +244,8 @@ differ.
 - A photo over 50 megapixels is refused by the validator and by the decode.
   Pillow refused a photo over about 179 megapixels at the decode, and
   `mmw_data.validate` has no pixel check.
-- The validator does not read a CSV over 16 MiB. `mmw_data.validate` has no
-  such cap.
+- The validator does not read a CSV over 16 MiB, and stops at 1 000 000
+  cells. `mmw_data.validate` has no such cap.
 - The validator refuses a JPEG or PNG photo that has the first bytes of its
   type but no header with a size. `mmw_data.validate` checks the first bytes
   only.

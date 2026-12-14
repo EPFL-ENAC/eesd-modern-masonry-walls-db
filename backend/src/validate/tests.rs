@@ -787,6 +787,44 @@ fn csv_over_the_cap_is_not_read() {
     assert_eq!(issues[0].message, "CSV too large: 300 MiB (max 16 MiB)");
 }
 
+/// The bytes do not limit the memory: a short row or cell costs more than
+/// its text. The reader stops at the cap, also inside one long row.
+#[test]
+fn csv_over_the_cell_cap_is_not_parsed() {
+    let cells = |text: &str, max| parse_capped(text, max).unwrap().map(|rows| rows.len());
+    assert_eq!(cells("a,b\nc,d\n", 4), Some(2));
+    assert_eq!(cells("a,b\nc,d\n", 3), None);
+    assert_eq!(cells("a,b,c,d", 3), None);
+    // A row without a cell counts as one cell.
+    assert_eq!(cells("\n\n\n", 3), Some(3));
+    assert_eq!(cells("\n\n\n\n", 3), None);
+    assert_eq!(cells("\"a\nb\",c\n", 2), Some(1));
+
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let head = "drift [%],horizontal_force [kN]\n";
+    let rows = |n: usize| [head, &"1,2\n".repeat(n)].concat().into_bytes();
+    let mut bundle = starter();
+    bundle.insert(curve.clone(), rows(MAX_CSV_CELLS / 2 - 1));
+    clean(check(&bundle));
+    let message = "CSV too large: more than 1000000 cells";
+    let over = [
+        (curve.as_str(), rows(MAX_CSV_CELLS / 2)),
+        (curve.as_str(), vec![b','; MAX_CSV_CELLS]),
+        (curve.as_str(), vec![b'\n'; MAX_CSV_CELLS + 1]),
+        (DATABASE_CSV, vec![b','; MAX_CSV_CELLS]),
+        (REFERENCES_CSV, vec![b','; MAX_CSV_CELLS]),
+    ];
+    for (path, data) in over {
+        let mut bundle = starter();
+        bundle.insert(path.into(), data);
+        let issues = check(&bundle);
+        assert_eq!(issues.len(), 1, "{path}: {issues:?}");
+        assert_eq!(issues[0].message, message);
+        assert_eq!(issues[0].file.as_deref(), Some(path));
+        assert_eq!((issues[0].row, issues[0].severity), (None, "error"));
+    }
+}
+
 /// A CSV of exactly the cap is read and checked as any other.
 #[test]
 fn csv_at_the_cap_is_read() {
