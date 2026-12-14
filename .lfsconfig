@@ -2,3 +2,4 @@
 # header, which frontend/scripts/fetch-data.sh reuses for the data repository.
 [lfs]
 url = "https://enac-it-git-lfs.epfl.ch/api/EPFL-ENAC/eesd-modern-masonry-walls-db"
+locksverify = false
