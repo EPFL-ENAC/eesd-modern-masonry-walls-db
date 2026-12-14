@@ -152,6 +152,8 @@ async fn main() {
         // TMPDIR, else /tmp.
         tmp: std::env::temp_dir(),
         decode_once: var("WEB_DECODE").as_deref() == Some("once"),
+        #[cfg(test)]
+        photo_gate: Default::default(),
     };
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await

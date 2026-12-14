@@ -6,9 +6,13 @@ use super::*;
 use std::sync::LazyLock;
 
 pub(crate) const NAME: &str = "SW0.1-new";
-const JPEG: &[u8] = b"\xff\xd8\xff\xe0 a jpeg";
+/// The start of a JPEG of 2 x 1 pixels: SOI, an APP0 segment, the SOF0 header.
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x08a jpeg\xff\xc0\0\x0b\x08\0\x01\0\x02\x01\x01\x11\0";
 const WEBP: &[u8] = b"RIFF\x00\x00\x00\x00WEBPVP8 ";
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n...";
+/// The start of an RGB PNG of 2 x 1 pixels, 8 bits: the signature, the IHDR
+/// chunk, and the first bytes of the IDAT chunk.
+const PNG: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01\x08\x02\0\0\0-crc\0\0\0\x03IDAT...";
 
 pub(crate) type Kit = BTreeMap<String, Vec<u8>>;
 
@@ -587,7 +591,7 @@ fn web_versions_and_lfs_pointers_are_accepted() {
 #[test]
 fn bad_photo() {
     let big = [JPEG, &vec![0; 21 << 20]].concat();
-    let cases: [(String, Vec<u8>, &str); 8] = [
+    let cases: [(String, Vec<u8>, &str); 14] = [
         (
             format!("07_fig_setup/setup_{NAME}.jpg"),
             JPEG.to_vec(),
@@ -614,9 +618,41 @@ fn bad_photo() {
             "20 MB",
         ),
         (format!("07_fig_setup/fig_setup_{NAME}.jpg"), big, "20 MB"),
+        // The magic bytes without a header that gives the size.
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpg"),
+            b"\xff\xd8\xff\xe0 a jpeg".to_vec(),
+            "not a JPG image",
+        ),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpg"),
+            b"\xff\xd8\xff\xda\0\x02".to_vec(),
+            "not a JPG image",
+        ),
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpg"),
+            jpeg_header(0, 100),
+            "not a JPG image",
+        ),
+        (
+            format!("09_fig_materials/fig_mat_{NAME}.png"),
+            b"\x89PNG\r\n\x1a\n...".to_vec(),
+            "not a PNG image",
+        ),
+        // A header that declares more than 50 megapixels.
+        (
+            format!("07_fig_setup/fig_setup_{NAME}.jpg"),
+            jpeg_header(65535, 65535),
+            "photo too large: 65535 x 65535 pixels (max 50 megapixels)",
+        ),
+        (
+            format!("09_fig_materials/fig_mat_{NAME}.png"),
+            png_header(100_000, 501),
+            "photo too large: 100000 x 501 pixels (max 50 megapixels)",
+        ),
         (
             format!("07_fig_setup/fig_setup_{NAME}.png"),
-            b"\x89PNG\r\n\x1a\n".to_vec(),
+            PNG.to_vec(),
             "one photo",
         ),
         (
@@ -637,6 +673,503 @@ fn bad_photo() {
     }
 }
 
+/// The first bytes of a JPEG whose SOF header declares `w` x `h` pixels.
+fn jpeg_header(w: u16, h: u16) -> Vec<u8> {
+    let mut out = JPEG[..JPEG.len() - 8].to_vec();
+    out.extend(h.to_be_bytes());
+    out.extend(w.to_be_bytes());
+    out.extend(b"\x01\x01\x11\0");
+    out
+}
+
+/// The first bytes of an RGB PNG of 8 bits whose IHDR chunk declares `w` x
+/// `h` pixels.
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    png_format(w, h, 8, 2, false)
+}
+
+/// The same for a bit depth and a colour type (0 grey, 2 RGB, 3 palette, 4
+/// grey with alpha, 6 RGBA), with a tRNS chunk or not.
+fn png_format(w: u32, h: u32, depth: u8, colour: u8, trns: bool) -> Vec<u8> {
+    let mut out = PNG[..16].to_vec();
+    out.extend(w.to_be_bytes());
+    out.extend(h.to_be_bytes());
+    out.extend([depth, colour]);
+    out.extend(b"\0\0\0-crc\0\0\0\x04tEXtnote-crc");
+    if trns {
+        out.extend(b"\0\0\0\x02tRNS\0\0-crc");
+    }
+    out.extend(b"\0\0\0\x03IDAT...");
+    out
+}
+
+/// The decoded pixels of a PNG are 80 MB at most: 20 megapixels of RGBA at 8
+/// bits. A grey image of 8 bits reaches the pixel cap first.
+#[test]
+fn png_decoded_size_limit() {
+    let png = format!("09_fig_materials/fig_mat_{NAME}.png");
+    let with = |image: Vec<u8>| {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(png.clone(), image);
+        check(&b)
+    };
+    // (bit depth, colour type, tRNS, bytes per pixel)
+    let formats = [
+        (8, 0, false, 1),
+        (1, 0, true, 2),
+        (16, 0, false, 2),
+        (8, 4, false, 2),
+        (8, 3, false, 3),
+        (8, 2, false, 3),
+        (4, 3, true, 4),
+        (8, 2, true, 4),
+        (8, 6, false, 4),
+        (16, 4, false, 4),
+        (16, 2, false, 6),
+        (16, 2, true, 8),
+        (16, 6, false, 8),
+    ];
+    for (depth, colour, trns, bytes) in formats {
+        // The largest height that passes for a width of 5000 pixels.
+        let h = (photos::MAX_DECODED_BYTES.min(photos::MAX_PHOTO_PIXELS * bytes) / (5000 * bytes))
+            as u32;
+        clean(with(png_format(5000, h, depth, colour, trns)));
+        let issues = with(png_format(5000, h + 1, depth, colour, trns));
+        let found: Vec<_> = issues.iter().map(|i| i.message.as_str()).collect();
+        let megapixels = (h + 1) as f64 * 5000.0 / 1e6;
+        let wanted = match bytes {
+            1 => format!(
+                "photo too large: 5000 x {} pixels (max 50 megapixels)",
+                h + 1
+            ),
+            _ => format!(
+                "PNG too large: {megapixels:.1} megapixels at {bytes} bytes per pixel (max 80 \
+                 MB of pixels): send a JPEG or a smaller PNG"
+            ),
+        };
+        assert_eq!(found, [wanted], "{depth} {colour} {trns}");
+        assert_eq!(issues[0].file.as_deref(), Some(png.as_str()));
+        assert_eq!(issues[0].severity, "error");
+    }
+    let issues = with(png_format(8177, 4921, 16, 6, false));
+    assert_eq!(
+        issues[0].message,
+        "PNG too large: 40.2 megapixels at 8 bytes per pixel (max 80 MB of pixels): send a \
+         JPEG or a smaller PNG"
+    );
+    // A bit depth that the colour type does not have, and no IDAT chunk.
+    for bad in [
+        png_format(2, 1, 16, 3, false),
+        png_format(2, 1, 4, 2, false),
+    ] {
+        assert_eq!(
+            msgs(&{
+                let mut b = photos("DIC + ACDM v2.0");
+                b.insert(png.clone(), bad);
+                b
+            }),
+            ["not a PNG image"]
+        );
+    }
+    let end = PNG.len() - 7;
+    let no_pixels = [&PNG[..end], b"IEND"].concat();
+    let found = with(no_pixels);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].message, "not a PNG image");
+}
+
+/// A file that starts with the first line of a Git LFS pointer and is over
+/// 1024 bytes is not a pointer: the validator does not read it whole.
+#[test]
+fn a_large_file_with_a_pointer_line_is_not_read() {
+    use std::io::{Seek, SeekFrom, Write};
+    let jpg = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    let dir = tempfile::tempdir().unwrap();
+    // `len` bytes: the pointer line, then NUL bytes that take no time to
+    // write, then a size line of 4301 digits. The check of a pointer returns
+    // `Err` for that line, so `Ok` tells that the file was not read.
+    let check_len = |len: u64| {
+        let mut files = Vec::new();
+        for (n, (p, data)) in photos("DIC + ACDM v2.0").iter().enumerate() {
+            let local = dir.path().join(format!("file-{n}"));
+            std::fs::write(&local, data).unwrap();
+            if *p == jpg {
+                let tail = format!("\nsize {}\n", "9".repeat(4301));
+                let mut file = std::fs::File::create(&local).unwrap();
+                file.write_all(LFS_POINTER).unwrap();
+                file.seek(SeekFrom::Start(len - tail.len() as u64)).unwrap();
+                file.write_all(tail.as_bytes()).unwrap();
+                assert_eq!(file.metadata().unwrap().len(), len);
+            }
+            files.push((p.clone(), local));
+        }
+        check_submission(&files, &DATASET, None)
+    };
+    let messages = |len| -> Vec<String> {
+        let issues = check_len(len).unwrap();
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.file.as_deref() == Some(jpg.as_str()))
+        );
+        issues.into_iter().map(|i| i.message).collect()
+    };
+    assert_eq!(
+        messages(1 << 30),
+        ["photo larger than 20 MB", "not a JPG image"]
+    );
+    assert_eq!(messages(5000), ["not a JPG image"]);
+
+    // The limit: a pointer of 1024 bytes passes, one of 1025 bytes does not.
+    let padded = |len: usize| {
+        let mut pointer = lfs_pointer(1000);
+        pointer.resize(len, b'\n');
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(jpg.clone(), pointer);
+        check(&b)
+    };
+    clean(padded(MAX_POINTER_BYTES as usize));
+    let issues = padded(MAX_POINTER_BYTES as usize + 1);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].message, "not a JPG image");
+}
+
+/// The pixel count comes from the header: no test writes a large image.
+#[test]
+fn photo_pixel_limit() {
+    let jpg = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    let png = format!("09_fig_materials/fig_mat_{NAME}.png");
+    let with = |jpeg: Vec<u8>, image: Vec<u8>| {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(jpg.clone(), jpeg);
+        b.insert(png.clone(), image);
+        check(&b)
+    };
+    // A grey PNG of 8 bits has 1 byte a pixel: the pixel cap comes first.
+    let grey = |w, h| png_format(w, h, 8, 0, false);
+    // The largest photo of the dataset (40.2 megapixels), and the limit.
+    clean(with(jpeg_header(8177, 4921), grey(8177, 4921)));
+    clean(with(jpeg_header(10_000, 5000), grey(50_000_000, 1)));
+    let issues = with(jpeg_header(10_000, 5001), grey(50_000_001, 1));
+    let found: Vec<_> = issues
+        .iter()
+        .map(|i| (i.file.as_deref().unwrap(), i.message.as_str(), i.severity))
+        .collect();
+    let expected = [
+        (
+            jpg.as_str(),
+            "photo too large: 10000 x 5001 pixels (max 50 megapixels)",
+            "error",
+        ),
+        (
+            png.as_str(),
+            "photo too large: 50000001 x 1 pixels (max 50 megapixels)",
+            "error",
+        ),
+    ];
+    assert_eq!(found, expected);
+    // The SOF header comes after segments that the check skips: a segment
+    // without content, and one of the largest size.
+    let mut late = b"\xff\xd8\xff\xfe\0\x02\xff\xe1\xff\xff".to_vec();
+    late.resize(late.len() + 0xfffd, 0);
+    late.extend(&jpeg_header(10_000, 5001)[2..]);
+    let issues = with(late, PNG.to_vec());
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(
+        issues[0]
+            .message
+            .starts_with("photo too large: 10000 x 5001")
+    );
+}
+
+/// A Git LFS pointer has no header: no pixel check, also with the web
+/// versions beside it.
+#[test]
+fn lfs_pointers_pass_the_pixel_check() {
+    let mut b = photos("DIC + ACDM v2.0");
+    for (p, d) in b.iter_mut() {
+        if p.contains("fig_") {
+            *d = lfs_pointer(MAX_PHOTO_BYTES);
+        }
+    }
+    clean(check(&b));
+}
+
+/// Write the bundle to a folder, set the length of the file `path` to `len`
+/// bytes, and check it. A longer file gets NUL bytes, which take no time to
+/// write. If the validator reads them, they make one field over the limit of
+/// the CSV reader, and the check returns `Err`.
+fn check_with_len(bundle: &Kit, path: &str, len: u64) -> Result<Vec<Issue>, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (n, (p, data)) in bundle.iter().enumerate() {
+        let local = dir.path().join(format!("file-{n}"));
+        std::fs::write(&local, data).unwrap();
+        if p == path {
+            let file = std::fs::File::options().write(true).open(&local).unwrap();
+            file.set_len(len).unwrap();
+        }
+        files.push((p.clone(), local));
+    }
+    check_submission(&files, &DATASET, None)
+}
+
+#[test]
+fn csv_over_the_cap_is_not_read() {
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let mut bundle = starter();
+    bundle.insert(REFERENCES_CSV.into(), refs(&[]));
+    assert!(bundle.contains_key(&curve));
+    for path in [DATABASE_CSV, REFERENCES_CSV, curve.as_str()] {
+        // The control: the same file one byte shorter is read.
+        let read = check_with_len(&bundle, path, MAX_CSV_BYTES);
+        assert!(read.unwrap_err().contains("field limit"), "{path}");
+        let issues = check_with_len(&bundle, path, MAX_CSV_BYTES + 1).unwrap();
+        assert_eq!(issues.len(), 1, "{path}: {issues:?}");
+        let i = &issues[0];
+        assert_eq!(i.message, "CSV too large: 17 MiB (max 16 MiB)");
+        assert_eq!(i.file.as_deref(), Some(path));
+        assert_eq!((i.row, i.severity), (None, "error"));
+    }
+    let issues = check_with_len(&bundle, &curve, 300 << 20).unwrap();
+    assert_eq!(issues[0].message, "CSV too large: 300 MiB (max 16 MiB)");
+}
+
+/// The bytes do not limit the memory: a short row or cell costs more than
+/// its text. The reader stops at the cap, also inside one long row.
+#[test]
+fn csv_over_the_cell_cap_is_not_parsed() {
+    let cells = |text: &str, max| parse_capped(text, max).unwrap().map(|rows| rows.len());
+    assert_eq!(cells("a,b\nc,d\n", 4), Some(2));
+    assert_eq!(cells("a,b\nc,d\n", 3), None);
+    assert_eq!(cells("a,b,c,d", 3), None);
+    // A row without a cell counts as one cell.
+    assert_eq!(cells("\n\n\n", 3), Some(3));
+    assert_eq!(cells("\n\n\n\n", 3), None);
+    assert_eq!(cells("\"a\nb\",c\n", 2), Some(1));
+
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let head = "drift [%],horizontal_force [kN]\n";
+    let rows = |n: usize| [head, &"1,2\n".repeat(n)].concat().into_bytes();
+    let mut bundle = starter();
+    bundle.insert(curve.clone(), rows(MAX_CSV_CELLS / 2 - 1));
+    clean(check(&bundle));
+    let message = "CSV too large: more than 1000000 cells";
+    let over = [
+        (curve.as_str(), rows(MAX_CSV_CELLS / 2)),
+        (curve.as_str(), vec![b','; MAX_CSV_CELLS]),
+        (curve.as_str(), vec![b'\n'; MAX_CSV_CELLS + 1]),
+        (DATABASE_CSV, vec![b','; MAX_CSV_CELLS]),
+        (REFERENCES_CSV, vec![b','; MAX_CSV_CELLS]),
+    ];
+    for (path, data) in over {
+        let mut bundle = starter();
+        bundle.insert(path.into(), data);
+        let issues = check(&bundle);
+        assert_eq!(issues.len(), 1, "{path}: {issues:?}");
+        assert_eq!(issues[0].message, message);
+        assert_eq!(issues[0].file.as_deref(), Some(path));
+        assert_eq!((issues[0].row, issues[0].severity), (None, "error"));
+    }
+}
+
+/// A file keeps its first 1000 issues, and one more that tells so.
+#[test]
+fn issues_over_the_cap_of_a_file_are_not_kept() {
+    let more = "more than 1000 issues in this file: the others are not shown";
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let other = format!("03_envelope_Pavia/envelope_{NAME}_neg.csv");
+    let head = "drift [%],horizontal_force [kN]\n";
+    let bad = |n: usize| [head, &"1,x\n".repeat(n)].concat().into_bytes();
+    let of = |issues: &[Issue], file: &str| -> Vec<Issue> {
+        let mine = issues.iter().filter(|i| i.file.as_deref() == Some(file));
+        mine.cloned().collect()
+    };
+
+    // At the cap: each issue, and no more.
+    let mut bundle = starter();
+    bundle.insert(curve.clone(), bad(MAX_ISSUES_PER_FILE));
+    let issues = check(&bundle);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE);
+    assert!(issues.iter().all(|i| i.message == "expected 2 numbers"));
+
+    // Over the cap, and one issue in another file, which is kept.
+    bundle.insert(curve.clone(), bad(MAX_ISSUES_PER_FILE + 500));
+    bundle.insert(other.clone(), bad(1));
+    let issues = check(&bundle);
+    let mine = of(&issues, &curve);
+    assert_eq!(mine.len(), MAX_ISSUES_PER_FILE + 1);
+    for (n, i) in mine[..MAX_ISSUES_PER_FILE].iter().enumerate() {
+        assert_eq!(
+            (i.message.as_str(), i.row),
+            ("expected 2 numbers", Some(n as u32 + 2))
+        );
+    }
+    let last = mine.last().unwrap();
+    assert_eq!(last.message, more);
+    assert_eq!((last.row, last.severity), (None, "error"));
+    assert_eq!((last.column.as_ref(), last.value.as_ref()), (None, None));
+    let others = of(&issues, &other);
+    assert_eq!(others.len(), 2, "{others:?}");
+    assert_eq!(issues.len(), mine.len() + others.len());
+
+    // The Database CSV: the specimens after the cap are still known, so the
+    // photo of the last one is accepted.
+    let mut ex = example();
+    for flag in ["F-d data", "Env curve", "Bil curve"] {
+        ex[col(flag)] = "No".into();
+    }
+    ex[N_ID] = "7".into();
+    let mut all = HEADER.clone();
+    for i in 0..MAX_ISSUES_PER_FILE + 100 {
+        let mut row = ex.clone();
+        row[SPECIMEN] = format!("{NAME}-{i}");
+        all.push(row);
+    }
+    let mut b = Kit::from([(DATABASE_CSV.to_string(), csv(&all))]);
+    let last = MAX_ISSUES_PER_FILE + 99;
+    b.insert(
+        format!("07_fig_setup/fig_setup_{NAME}-{last}.jpg"),
+        JPEG.to_vec(),
+    );
+    let issues = check(&b);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE + 1, "{:?}", issues.last());
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.file.as_deref() == Some(DATABASE_CSV))
+    );
+    // Two issues for each row: the N_id, and a warning for the flag.
+    assert!(issues[0].message.starts_with("leave N_id"));
+    assert_eq!(issues[MAX_ISSUES_PER_FILE - 1].row, Some(504));
+    assert_eq!(issues.last().unwrap().message, more);
+
+    // The References CSV.
+    let rows = vec![reference("Doe2027", ""); MAX_ISSUES_PER_FILE + 2];
+    let mut b = starter();
+    b.insert(REFERENCES_CSV.into(), refs(&rows));
+    let issues = check(&b);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE + 1);
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.file.as_deref() == Some(REFERENCES_CSV))
+    );
+    assert_eq!(issues[0].message, "Reference ID repeated in the file");
+    assert_eq!(issues.last().unwrap().message, more);
+}
+
+/// A check keeps its first 10 000 issues, and one more without a file that
+/// tells so. It then stops: it does not read the next curves.
+#[test]
+fn issues_over_the_cap_of_a_check_are_not_kept() {
+    let head = "drift [%],horizontal_force [kN]\n";
+    let bad = [head, &"1,x\n".repeat(MAX_ISSUES_PER_FILE - 1)].concat();
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    let mut add = |path: String, data: Option<&[u8]>| {
+        let local = dir.path().join(format!("file-{}", files.len()));
+        if let Some(data) = data {
+            std::fs::write(&local, data).unwrap();
+        }
+        files.push((path, local));
+    };
+    let database = &starter()[DATABASE_CSV];
+    add(DATABASE_CSV.into(), Some(database));
+    // 10 curves with 1000 issues each: 1 issue of the file name and 999 of
+    // the rows. With the issue of the name of the last curve below, that is
+    // 10 001 issues.
+    for n in 0..10 {
+        add(
+            format!("02_fd_curve/fd_curve_a{n:02}.csv"),
+            Some(bad.as_bytes()),
+        );
+    }
+    // The local file of the last curve does not exist: a read gives `Err`.
+    add("06_bilinear_curve_EPFL/bilinear_z_neg.csv".into(), None);
+    let issues = check_submission(&files, &DATASET, None).unwrap();
+    assert_eq!(issues.len(), MAX_ISSUES + 1);
+    let kept = &issues[..MAX_ISSUES];
+    assert!(
+        kept.iter()
+            .all(|i| i.file.is_some() && !i.message.starts_with("more than"))
+    );
+    let last = issues.last().unwrap();
+    assert_eq!(
+        last.message,
+        "more than 10000 issues in this submission: the others are not shown"
+    );
+    assert_eq!(
+        (last.file.as_ref(), last.row, last.severity),
+        (None, None, "error")
+    );
+    // The control: with one curve less, the check is under the cap, and
+    // reads the last curve.
+    files.remove(10);
+    assert!(
+        check_submission(&files, &DATASET, None)
+            .unwrap_err()
+            .contains("could not read")
+    );
+}
+
+/// A JPEG is decoded at a reduced scale only when both sides allow it. A
+/// narrow photo is decoded at full scale: the cap of 80 MB of pixels refuses
+/// it under 50 megapixels.
+#[test]
+fn jpeg_decoded_size_limit() {
+    let jpg = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    let with = |w, h| {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(jpg.clone(), jpeg_header(w, h));
+        check(&b)
+    };
+    // Full scale: 1920 x 13888 x 3 bytes is under 80 MB.
+    clean(with(1920, 13888));
+    // 50 megapixels at 1/2 scale: 37.5 MB.
+    clean(with(3840, 13020));
+    let cases = [
+        (1920, 13889, "full scale to 81 MB"),
+        (1920, 16383, "full scale to 95 MB"),
+        (3051, 16383, "full scale to 150 MB"),
+        (3839, 6947, "full scale to 81 MB"),
+    ];
+    for (w, h, decoded) in cases {
+        let issues = with(w, h);
+        let wanted = format!(
+            "photo too large for its shape: {w} x {h} pixels is decoded at {decoded} of pixels \
+             (max 80 MB): send a smaller photo"
+        );
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].message, wanted);
+        assert_eq!(issues[0].file.as_deref(), Some(jpg.as_str()));
+        assert_eq!(issues[0].severity, "error");
+    }
+}
+
+/// A CSV of exactly the cap is read and checked as any other.
+#[test]
+fn csv_at_the_cap_is_read() {
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let mut data = b"drift [%],horizontal_force [kN]\n0,0\n1,x\n".to_vec();
+    // Blank lines of spaces up to the cap: the check skips them.
+    let line = [vec![b' '; 99_999], vec![b'\n']].concat();
+    while (data.len() as u64) < MAX_CSV_BYTES {
+        let left = MAX_CSV_BYTES as usize - data.len();
+        data.extend(&line[line.len() - left.min(line.len())..]);
+    }
+    assert_eq!(data.len() as u64, MAX_CSV_BYTES);
+    let mut bundle = starter();
+    bundle.insert(curve.clone(), data);
+    let issues = check(&bundle);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].message, "expected 2 numbers");
+    assert_eq!(
+        (issues[0].file.as_deref(), issues[0].row),
+        (Some(curve.as_str()), Some(3))
+    );
+}
+
 #[test]
 fn pointer_sizes() {
     assert_eq!(pointer_size(&lfs_pointer(12)), Ok(Some(12)));
@@ -648,8 +1181,8 @@ fn pointer_sizes() {
 }
 
 /// Python counts the reads of each file. Here: the check does not open the
-/// README (its local file does not exist), and reads the first bytes of a
-/// large photo (see `check_photos`).
+/// README (its local file does not exist), and reads the header of a photo
+/// (see `check_photos`).
 #[test]
 fn each_file_is_read_once_at_most() {
     let dir = tempfile::tempdir().unwrap();

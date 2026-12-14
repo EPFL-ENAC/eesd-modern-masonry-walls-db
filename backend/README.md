@@ -67,7 +67,12 @@ parts. See [Kept uploads](#kept-uploads).
    after 30 requests in 60 s on `/limits`, `/validate` and
    `POST /contributions`, and after 10 contributions in one hour. The polls
    of a job do not count. The client is the last `X-Forwarded-For` entry,
-   else the peer address.
+   else the peer address. The upload caps are in [Settings](#settings).
+   More caps are constants of the code: a CSV is 16 MiB and 1 000 000
+   cells at most, a file keeps 1000 issues and a check 10 000, a photo is
+   50 megapixels at most, the decoded pixels of a photo are 80 MB at most,
+   and a Git LFS pointer is 1024 bytes at most (see steps 3 and 5). The
+   service runs 2 checks of the validator at a time, or 1 photo conversion.
 2. Intake (`src/upload.rs`). Each `files` part goes to a file in a temporary
    folder while it arrives. A `.zip`, `.tar.gz` or `.tgz` part is expanded one
    entry at a time, then removed. The rules are those of
@@ -78,7 +83,58 @@ parts. See [Kept uploads](#kept-uploads).
    [The two validators](#the-two-validators). The reference dataset and its
    References CSV come from the raw URL of the base branch. The service
    keeps them for 600 s. A failed refresh keeps the old copy. `/validate`
-   answers 503 when it has no copy.
+   answers 503 when it has no copy. The validator has these caps of its
+   own, because the upload caps let a file of 1 GiB in:
+   - A CSV of the submission (the Database CSV, the References CSV, each
+     curve) is 16 MiB at most. The largest CSV of the dataset is 227 KB. The
+     validator reads the size before the content. It does not read a larger
+     CSV, and gives the error issue `CSV too large: N MiB (max 16 MiB)` on
+     that file. The checks that need the content of that file do not run.
+   - A CSV of the submission has 1 000 000 cells at most. A row without a
+     cell counts as one cell. The largest CSV of the dataset has 27 020
+     cells. The bytes alone do not limit the memory: 16 MiB of `1,2` lines
+     took 672 MiB in the reader, and takes 101 MiB with this cap. The reader
+     stops at the cap and gives the error issue
+     `CSV too large: more than 1000000 cells`. The checks of that file do
+     not run. For the Database CSV (76 columns), that is 13 153 specimen
+     rows.
+   - A photo is 50 megapixels at most (width x height). The largest photo of
+     the dataset is 8177 x 4921 (40.2 megapixels). The validator reads the
+     size from the header only: the IHDR chunk of a PNG, the SOF segment of a
+     JPEG. A larger photo gives the error issue
+     `photo too large: W x H pixels (max 50 megapixels)`. A JPEG or PNG
+     without such a header gives `not a JPG image` or `not a PNG image`. A
+     Git LFS pointer has no header and no pixel check. A photo is also 20 MB
+     at most (`photo larger than 20 MB`).
+   - The decoded pixels of a photo are 80 MB at most (`MAX_DECODED_BYTES`).
+     The pixel cap alone does not bound the memory: see
+     [Memory of the caps](#memory-of-the-caps).
+     - PNG: width x height x channels x bytes per sample, from the IHDR
+       chunk. A tRNS chunk before the pixels adds an alpha channel, and a
+       palette counts as RGB. That is 26.6 megapixels of RGB at 8 bits, 20
+       of RGBA at 8 bits, 13.3 of RGB at 16 bits and 10 of RGBA at 16 bits.
+       A larger PNG gives the error issue
+       `PNG too large: M megapixels at B bytes per pixel (max 80 MB of pixels): send a JPEG or a smaller PNG`.
+       The dataset has no PNG photo.
+     - JPEG: 3 bytes a pixel, at the scale of the decode for the 1920 px
+       version. That scale is 1/8, 1/4 or 1/2 when both sides stay at 1920
+       px or more, else the full scale. A photo with a side under 3840 px
+       is decoded at full scale, so it is 26.6 megapixels at most. The
+       largest photo of the dataset, 8177 x 4921, is decoded at 1/2 scale
+       to 30.2 MB. A JPEG over the cap gives the error issue
+       `photo too large for its shape: W x H pixels is decoded at full scale to N MB of pixels (max 80 MB): send a smaller photo`.
+   - A file keeps its first 1000 issues (`MAX_ISSUES_PER_FILE`). It then gets
+     one more error issue,
+     `more than 1000 issues in this file: the others are not shown`, and the
+     next ones are not kept. The check of a curve stops there. A check keeps
+     10 000 issues for all the files (`MAX_ISSUES`). It then gets one more
+     error issue without a file,
+     `more than 10000 issues in this submission: the others are not shown`,
+     and does not read the next curves.
+   - A Git LFS pointer is 1024 bytes at most (a real one is under 200 bytes).
+     The validator reads a pointer whole. It does not read a longer file that
+     starts with the first line of a pointer: that file is a photo like any
+     other, and gives `not a JPG image` or `not a PNG image`.
 4. `/contributions` only. Without GitHub credentials it answers 503. An
    invalid contributor gives 422, a refused upload gives 400, and an error
    issue of the intake gives 422 with the report. With a field `upload`, the
@@ -90,7 +146,10 @@ parts. See [Kept uploads](#kept-uploads).
    them the upload skips the photos with a warning. Each photo
    (`07_fig_setup/` to `10_fig_cracks/`, JPEG or PNG) gets two WebP web
    versions, 512 px and 1920 px wide, quality 85. The service does one photo
-   at a time.
+   at a time. The decode has the same caps as the validator, from the same
+   constants (`MAX_PHOTO_PIXELS` and `MAX_DECODED_BYTES`) and with the same
+   messages: it reads the header, and refuses a larger photo before it
+   allocates the pixels.
 6. Git LFS (`src/lfs.rs`). The patterns come from `.gitattributes` on the
    base branch. Each tracked file is hashed and sent with the batch API: a
    new token for each batch of 20 objects, 4 uploads at a time. A photo that
@@ -100,6 +159,16 @@ parts. See [Kept uploads](#kept-uploads).
    failure gives 502 and removes the branch.
 
 The CPU work (archives, validator, photos, hashes) runs on blocking threads.
+
+The heavy work shares one budget of 2 permits (`HEAVY_PERMITS`), for the
+memory of the pod. A check of the validator takes 1 permit, for `/validate`
+and for a job. The photo conversion of a job takes the 2 permits. So the
+service runs two checks at the same time, or one photo conversion alone,
+and never a photo conversion beside a check. Work without a permit is not
+refused: it waits, with its files on disk. A job gives back the permit of
+its check before it asks for the permits of its photos. The wait has no
+time limit of its own. The intake of the uploads, the hashes and the
+requests to Git LFS and GitHub take no permit.
 
 ### Jobs
 
@@ -218,7 +287,26 @@ differ.
   takes HTTP/2 by default when the server has it.
 - CMYK JPEG photos: refused (Pillow converted them).
 - A palette PNG with transparency gives an RGBA WebP here. Python gave RGB.
-- No guard on the pixel count of a photo (Pillow refuses decompression bombs).
+- A photo over 50 megapixels is refused by the validator and by the decode.
+  Pillow refused a photo over about 179 megapixels at the decode, and
+  `mmw_data.validate` has no pixel check.
+- The validator does not read a CSV over 16 MiB, and stops at 1 000 000
+  cells. `mmw_data.validate` has no such cap.
+- The validator refuses a JPEG or PNG photo that has the first bytes of its
+  type but no header with a size. `mmw_data.validate` checks the first bytes
+  only.
+- A photo whose decoded pixels are over 80 MB is refused by the validator
+  and by the decode: a PNG at its full size, a JPEG at the scale of the
+  decode. Pillow and `mmw_data.validate` have no such cap.
+- A file keeps 1000 issues, and a check 10 000, each with one more issue
+  that tells so. `mmw_data.validate` gives every issue. The two validators
+  differ only for a file with more than 1000 issues or a submission with
+  more than 10 000.
+- The service runs 2 checks of the validator at the same time, or 1 photo
+  conversion, and the next ones wait.
+- A file over 1024 bytes that starts with the first line of a Git LFS
+  pointer is not a pointer. `mmw_data.validate` reads it whole and takes it
+  as a pointer.
 - Two more settings, for the tests and the benchmark: `GITHUB_API_URL` and
   `GITHUB_RAW_URL`. One more for the photos: `WEB_DECODE`.
 
@@ -324,6 +412,109 @@ The same submission went to the two backends on the dev cluster: a zip of
 The Rust image of that day was the same binary on `scratch`. The image of
 this folder adds Chainguard's static base to that binary: 5 225 735 bytes
 for `docker save | gzip`, against 5 147 846 bytes on `scratch`.
+
+### Memory of the caps (2026-12-14)
+
+Peak memory of the release binary on macOS arm64 (`/usr/bin/time -l`,
+maximum resident set size), for files at the caps. These numbers are not
+from the musl image and not from a pod.
+
+`eesd-import validate` on a submission with one CSV of 16 MiB:
+
+| Content of the CSV | No cell cap | With the cell cap |
+| --- | --- | --- |
+| `1,2` lines | 672 MiB | 101 MiB |
+| Commas only | 412 MiB | 51 MiB |
+| Line ends only | 412 MiB | 51 MiB |
+| A normal submission, for comparison | 11 MiB | 11 MiB |
+
+The same command on CSVs that pass the two caps, without and with the caps
+on the issues. The peak counts the JSON that the command prints:
+
+| Submission | Issues, no cap | Peak, no cap | Issues, with the caps | Peak, with the caps |
+| --- | --- | --- | --- | --- |
+| A curve of 499 990 lines `1,2` (2.0 MiB) | 0 on the curve | 93 MiB | 0 on the curve | 93 MiB |
+| A curve of 499 990 lines `1,x` (2.0 MiB) | 499 990 | 267 MiB | 1001 | 93 MiB |
+| A curve of 493 447 lines `1,` and 30 letters (16 MiB) | 493 447 | 304 MiB | 1001 | 112 MiB |
+| 4999 curves of 1001 lines `1,x` (20 MB in all) | 5 004 001 | 1864 MiB | 10 001 | 19 MiB |
+
+The caps count the issues, not their bytes. An issue of a curve holds its
+row, and a cell can hold 131 072 characters. With curves of 16 MiB that hold
+128 rows of `1,` and 131 000 letters, each curve adds 128 issues and about
+27 MiB to the peak: 204 MiB for 5 curves, 381 MiB for 10 and 650 MiB for
+20. The upload cap of 2 GiB is the only limit of this case.
+
+`eesd-import web PHOTO 1920 OUT` on a PNG of 50 megapixels (10000 x 5000),
+with the pixel cap only. Each file is under 1 MB:
+
+| PNG | Peak |
+| --- | --- |
+| RGB, 8 bits | 195 MiB |
+| RGBA, 8 bits | 460 MiB |
+| RGB, 16 bits | 481 MiB |
+| RGBA, 16 bits | 649 MiB |
+
+The same command on the largest PNG that passes the cap of 80 MB, for three
+shapes: 10000 px wide, 2288 px wide, and 1920 px wide (not resized). The
+last column is the highest peak of the three shapes, and of the width 512.
+
+| PNG | 10000 px wide | 2288 px wide | 1920 px wide | Highest |
+| --- | --- | --- | --- | --- |
+| RGB, 8 bits (26.6 megapixels) | 107 MiB | 234 MiB | 231 MiB | 234 MiB |
+| RGBA, 8 bits (20 megapixels) | 190 MiB | 356 MiB | 354 MiB | 356 MiB |
+| RGB, 16 bits (13.3 megapixels) | 135 MiB | 198 MiB | 145 MiB | 198 MiB |
+| RGBA, 16 bits (10 megapixels) | 137 MiB | 224 MiB | 220 MiB | 262 MiB |
+
+The highest peak of RGBA at 16 bits is for 610 x 16383. A photo that is
+1920 px wide or less is not resized, and the WebP encode then holds the
+whole image. With a cap of 150 MB, an RGBA PNG of 2288 x 16383 at 8 bits
+took 658 MiB.
+
+The same command on a progressive JPEG, with the pixel cap only. A JPEG
+with a side under 3840 px is decoded at full scale for the 1920 px version:
+
+| JPEG | 1920 px | 512 px |
+| --- | --- | --- |
+| 1920 x 16383, 4:2:0 (31.5 megapixels) | 319 MiB | 132 MiB |
+| 1920 x 16383, 4:4:4 (31.5 megapixels) | 409 MiB | 234 MiB |
+| 3051 x 16383, 4:2:0 (50 megapixels) | 421 MiB | 173 MiB |
+| 3051 x 16383, 4:4:4 (50 megapixels) | 473 MiB | 317 MiB |
+
+The cap of 80 MB refuses these four. The largest JPEG that passes the two
+caps, for the 1920 px version (the 512 px version takes less in each row):
+
+| JPEG | Decode | 4:2:0 | 4:4:4 |
+| --- | --- | --- | --- |
+| 10000 x 5000 (50 megapixels) | 1/2 scale, 37.5 MB | 203 MiB | 353 MiB |
+| 13020 x 3840 (50 megapixels) | 1/2 scale, 37.5 MB | 207 MiB | 350 MiB |
+| 7071 x 7071 (50 megapixels) | 1/2 scale, 37.5 MB | not measured | 367 MiB |
+| 3840 x 13020 (50 megapixels, 1920 px wide after the decode) | 1/2 scale, 37.5 MB | 239 MiB | 399.7 MiB |
+| 13888 x 1920 (26.7 megapixels) | full scale, 80 MB | 165 MiB | 252 MiB |
+| 3839 x 6946 (26.7 megapixels) | full scale, 80 MB | 208 MiB | 294 MiB |
+| 2288 x 11654 (26.7 megapixels) | full scale, 80 MB | 285 MiB | 363 MiB |
+| 1920 x 13888 (26.7 megapixels, not resized) | full scale, 80 MB | 271 MiB | 348 MiB |
+
+The same JPEG of 50 megapixels at 4:4:4 with an EXIF orientation of 6 (a
+rotation of 90 degrees, which makes one more copy of the pixels):
+
+| JPEG | 1920 px | 512 px |
+| --- | --- | --- |
+| 13020 x 3840 | 417.8 MiB | 320.0 MiB |
+| 7680 x 6510 | 403.2 MiB | 301.7 MiB |
+| 3840 x 13020 | 386.0 MiB | 314.4 MiB |
+
+Two cases remain that the caps do not bound under 400 MiB.
+
+- A check with long values in its issues (see above): 650 MiB for 20 curves
+  of 16 MiB, and more with more curves. Two such checks can run at the same
+  time.
+- The photo conversion of a progressive 4:4:4 JPEG of 50 megapixels: 417.8
+  MiB with a rotation, 399.7 MiB without (3840 x 13020). The decoder holds
+  the DCT coefficients of the whole image (300 MB for 50 megapixels at
+  4:4:4), at any scale. Only the pixel cap bounds them: the photo is decoded
+  at 1/2 scale to 37.5 MB, so a lower cap than 80 MB does not change it. A
+  photo conversion runs alone (see `HEAVY_PERMITS`), so no check adds to
+  this number.
 
 ### Local benchmark (2026-12-10, Docker Desktop on an Apple M-series, linux/arm64)
 
