@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.2](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.7.1...v0.7.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **backend:** cap the CSV size and the photo pixel count of an upload ([8e31b4d](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/8e31b4dde3a7c0f81d6155e3278f9f7e9da8721b))
+* **backend:** cap the CSV size and the photo pixel count of an upload ([c9c98be](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/c9c98be7e18a4d775958359f1f3b9e7b4df502be))
+* **backend:** cap the decoded size of a JPEG at the scale of its decode ([167f08a](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/167f08a4afcd7f52dde2ef69c656d990bdfe8f05))
+* **backend:** cap the decoded size of a PNG and the size of a Git LFS pointer ([f34a230](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/f34a230721606ba491ef4e876d8d662631a5aa2f))
+* **backend:** cap the number of cells of a submitted CSV ([b4c69ce](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/b4c69cebe759d4331f2eb975e4eb4a48118bb53c))
+* **backend:** keep 10 000 issues for one check ([3c716bf](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/3c716bfe59bbeb5344a509ec6f9ca01caf3142bb))
+* **backend:** keep 1000 issues for each file of a check ([de33e20](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/de33e20a1e384b58376b67be64eacf5bd00592bd))
+* **backend:** one memory budget for the checks and the photo conversion ([6d2fd07](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/6d2fd07d6d380bbd656ab13ff24bc7be4cd532af))
+* **backend:** run two checks of the validator at a time ([02c98ff](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/02c98ff128c106bf230cd5dd577d9f78807b9382))
+
 ## [0.7.1](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.7.0...v0.7.1) (2026-12-14)
 
 
