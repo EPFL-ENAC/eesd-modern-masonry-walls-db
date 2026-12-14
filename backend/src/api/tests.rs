@@ -35,6 +35,8 @@ struct Site {
     http: reqwest::Client,
     /// The temporary folders of the requests and of the jobs.
     tmp: tempfile::TempDir,
+    /// A test that holds its `lock` stops a job before its photo conversion.
+    photo_gate: Arc<PhotoGate>,
 }
 
 async fn listen() -> (tokio::net::TcpListener, String) {
@@ -98,8 +100,10 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
         dataset_ttl: Duration::from_secs(600),
         tmp: tmp.path().to_path_buf(),
         decode_once: false,
+        photo_gate: Default::default(),
     };
     edit(&mut config);
+    let photo_gate = config.photo_gate.clone();
     let (listener, url) = listen().await;
     let service = router(config).into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
@@ -110,6 +114,7 @@ async fn site(with_lfs: bool, edit: impl FnOnce(&mut Config)) -> Site {
         raw,
         http: reqwest::Client::new(),
         tmp,
+        photo_gate,
     }
 }
 
@@ -622,6 +627,42 @@ async fn two_checks_run_at_a_time_and_the_third_waits() {
         assert_eq!((status, &body["valid"]), (200, &json!(true)), "{body}");
     }
     assert_eq!(loads(), 6, "the third check ran after the first two");
+}
+
+/// The photo conversion of a job takes every permit: a check that comes
+/// then waits for its end. There is no cache here, so a check that starts
+/// loads the References CSV.
+#[tokio::test]
+async fn a_check_waits_while_a_photo_conversion_runs() {
+    let s = site(true, |c| c.dataset_ttl = Duration::ZERO).await;
+    let loads = || s.raw.loads.load(Ordering::SeqCst);
+    let mut bundle = starter();
+    let photo = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    bundle.insert(photo, crate::photos::tests::jpeg(64, 32, 1));
+    let hold = s.photo_gate.lock.write().await;
+    let (status, body) = s.post("/contributions", form(&bundle, &ADA)).await;
+    assert_eq!(status, 202, "{body}");
+    let job = body["job"].as_str().unwrap();
+    // The job has done its check (loads 1 and 2), and has the permits of its
+    // photo conversion.
+    for _ in 0..4000 {
+        if s.photo_gate.arrived.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(s.photo_gate.arrived.load(Ordering::SeqCst), 1);
+    assert_eq!(loads(), 2);
+    let control = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(loads(), 2, "a check started beside the conversion");
+        drop(hold);
+    };
+    let check = s.post("/validate", form(&starter(), &[]));
+    let ((status, body), ()) = tokio::join!(check, control);
+    assert_eq!((status, &body["valid"]), (200, &json!(true)), "{body}");
+    assert_eq!(loads(), 4, "the check ran after the conversion");
+    assert_eq!(s.done(job).await.0, 201);
 }
 
 #[tokio::test]
