@@ -24,13 +24,18 @@ const WEBP_QUALITY: f32 = 85.0;
 /// declare a far larger image, and the decode then takes the memory of the
 /// pod.
 pub const MAX_PHOTO_PIXELS: u64 = 50_000_000;
-/// The most bytes of the decoded pixels of a PNG: width x height x channels
-/// x bytes per sample. This is an RGBA image of 20 megapixels at 8 bits, or
-/// an RGB one of 26.6 megapixels. The pixel cap alone does not bound a PNG:
-/// the decode holds every pixel, at up to 8 bytes each, and an image with an
-/// alpha channel took 4.3 MiB for each MB of pixels (658 MiB for 150 MB).
-/// A JPEG is decoded to 3 bytes a pixel.
-pub const MAX_PNG_DECODED_BYTES: u64 = 80_000_000;
+/// The most bytes of the pixels that the decode of a photo holds. The pixel
+/// cap alone does not bound the memory.
+/// - A PNG is decoded whole: width x height x channels x bytes per sample, at
+///   up to 8 bytes a pixel. With an alpha channel it took 4.3 MiB for each MB
+///   of pixels (658 MiB for 150 MB).
+/// - A JPEG is decoded to 3 bytes a pixel at a reduced scale, but only when
+///   both sides allow it (see `jpeg_scale`). A JPEG of 3051 x 16383 is
+///   decoded at full scale, and took 473 MiB.
+///
+/// 80 MB is an RGBA image of 20 megapixels at 8 bits, or an RGB one of 26.6
+/// megapixels.
+pub const MAX_DECODED_BYTES: u64 = 80_000_000;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -49,13 +54,44 @@ pub fn check_pixels(width: u64, height: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// The scale at which a JPEG of `w` x `h` is decoded for a web version of
+/// `width` px: 1/8, 1/4, 1/2 or 1. It is the smallest scale that keeps both
+/// sides at `width` or more (the EXIF rotation can turn the height into the
+/// width), else the full scale. Returns the divisor: 8, 4, 2 or 1.
+pub fn jpeg_scale(w: u64, h: u64, width: u32) -> u64 {
+    let reduce = (w / width as u64).min(h / width as u64);
+    [8, 4, 2, 1].into_iter().find(|&s| s <= reduce).unwrap_or(1)
+}
+
+/// `Err` when the pixels of a JPEG of `w` x `h`, decoded for a web version of
+/// `width` px, are over `MAX_DECODED_BYTES`: 3 bytes a pixel at the scale of
+/// `jpeg_scale`.
+pub fn check_jpeg_bytes(w: u64, h: u64, width: u32) -> Result<(), String> {
+    let scale = jpeg_scale(w, h, width);
+    let (sw, sh) = (w.div_ceil(scale), h.div_ceil(scale));
+    let bytes = sw.saturating_mul(sh).saturating_mul(3);
+    if bytes > MAX_DECODED_BYTES {
+        let mb = bytes.div_ceil(1_000_000);
+        let max = MAX_DECODED_BYTES / 1_000_000;
+        let at = match scale {
+            1 => "full scale".to_string(),
+            _ => format!("1/{scale} scale"),
+        };
+        return Err(format!(
+            "photo too large for its shape: {w} x {h} pixels is decoded at {at} to {mb} MB of \
+             pixels (max {max} MB): send a smaller photo"
+        ));
+    }
+    Ok(())
+}
+
 /// `Err` when the decoded pixels of a PNG of this size are over
-/// `MAX_PNG_DECODED_BYTES`. `pixel_bytes` is channels x bytes per sample.
+/// `MAX_DECODED_BYTES`. `pixel_bytes` is channels x bytes per sample.
 pub fn check_png_bytes(width: u64, height: u64, pixel_bytes: u64) -> Result<(), String> {
     let pixels = width.saturating_mul(height);
-    if pixels.saturating_mul(pixel_bytes) > MAX_PNG_DECODED_BYTES {
+    if pixels.saturating_mul(pixel_bytes) > MAX_DECODED_BYTES {
         let megapixels = pixels as f64 / 1e6;
-        let max = MAX_PNG_DECODED_BYTES / 1_000_000;
+        let max = MAX_DECODED_BYTES / 1_000_000;
         return Err(format!(
             "PNG too large: {megapixels:.1} megapixels at {pixel_bytes} bytes per pixel (max \
              {max} MB of pixels): send a JPEG or a smaller PNG"
@@ -81,7 +117,8 @@ impl Header {
         check_pixels(w, h)?;
         match self.png_pixel_bytes {
             Some(bytes) => check_png_bytes(w, h, bytes as u64),
-            None => Ok(()),
+            // The 1920 px version has the largest decode.
+            None => check_jpeg_bytes(w, h, WEB_WIDTHS[1]),
         }
     }
 }
@@ -231,10 +268,10 @@ fn decode_jpeg(path: &Path, width: u32) -> Result<DynamicImage, Error> {
         let mut d =
             mozjpeg::Decompress::with_markers(&[mozjpeg::Marker::APP(1)]).from_path(&path)?;
         // The size of the header, before the scale and before any pixel.
-        check_pixels(d.width() as u64, d.height() as u64)?;
-        let reduce = (d.width() / width as usize).min(d.height() / width as usize);
-        let scale = [8, 4, 2, 1].into_iter().find(|&s| s <= reduce).unwrap_or(1);
-        d.scale(8 / scale as u8);
+        let (w, h) = (d.width() as u64, d.height() as u64);
+        check_pixels(w, h)?;
+        check_jpeg_bytes(w, h, width)?;
+        d.scale(8 / jpeg_scale(w, h, width) as u8);
         let orientation = d
             .markers()
             .find_map(|m| exif_orientation(m.data))
@@ -582,6 +619,51 @@ pub(crate) mod tests {
         std::fs::write(&path, &trns).unwrap();
         assert_eq!(decode(&path, 512).unwrap_err().to_string(), wanted);
         assert_eq!(full_header(&trns).unwrap().check().unwrap_err(), wanted);
+    }
+
+    #[test]
+    fn jpeg_decoded_size_limit() {
+        // The divisor of the scale: both sides stay at the width or more.
+        assert_eq!(jpeg_scale(4096, 2048, 512), 4);
+        assert_eq!(jpeg_scale(16_000, 16_000, 1920), 8);
+        assert_eq!(jpeg_scale(4000, 1000, 1920), 1);
+        assert_eq!(jpeg_scale(3840, 13_020, 1920), 2);
+        assert_eq!(jpeg_scale(3839, 13_020, 1920), 1);
+        // The largest photo of the dataset is decoded at 1/2 scale for the
+        // 1920 px version: 4089 x 2461 x 3 bytes, 30.2 MB.
+        assert_eq!(jpeg_scale(8177, 4921, 1920), 2);
+        assert_eq!(check_jpeg_bytes(8177, 4921, 1920), Ok(()));
+        assert_eq!(check_jpeg_bytes(10_000, 5000, 1920), Ok(()));
+        assert_eq!(check_jpeg_bytes(7071, 7071, 1920), Ok(()));
+        assert_eq!(check_jpeg_bytes(1920, 13_888, 1920), Ok(()));
+        assert_eq!(
+            check_jpeg_bytes(1920, 13_889, 1920).unwrap_err(),
+            "photo too large for its shape: 1920 x 13889 pixels is decoded at full scale to 81 \
+             MB of pixels (max 80 MB): send a smaller photo"
+        );
+        assert_eq!(
+            check_jpeg_bytes(13_000, 3839, 1920).unwrap_err(),
+            "photo too large for its shape: 13000 x 3839 pixels is decoded at full scale to 150 \
+             MB of pixels (max 80 MB): send a smaller photo"
+        );
+        // A larger web version has a larger decode.
+        assert_eq!(
+            check_jpeg_bytes(10_000, 5000, 3000).unwrap_err(),
+            "photo too large for its shape: 10000 x 5000 pixels is decoded at full scale to 150 \
+             MB of pixels (max 80 MB): send a smaller photo"
+        );
+        // The check of a header is that of the 1920 px version.
+        let narrow = declare(jpeg(8, 8, 1), 1920, 16_383);
+        let wanted = "photo too large for its shape: 1920 x 16383 pixels is decoded at full scale \
+                      to 95 MB of pixels (max 80 MB): send a smaller photo";
+        assert_eq!(full_header(&narrow).unwrap().check().unwrap_err(), wanted);
+        // The decode refuses the header before the pixels.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo");
+        std::fs::write(&path, narrow).unwrap();
+        assert_eq!(decode(&path, 1920).unwrap_err().to_string(), wanted);
+        let e = web_version(&path, 1920, &mut Timing::default()).unwrap_err();
+        assert_eq!(e.to_string(), wanted);
     }
 
     #[test]

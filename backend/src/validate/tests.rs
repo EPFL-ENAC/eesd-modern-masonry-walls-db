@@ -731,8 +731,8 @@ fn png_decoded_size_limit() {
     ];
     for (depth, colour, trns, bytes) in formats {
         // The largest height that passes for a width of 5000 pixels.
-        let h = (photos::MAX_PNG_DECODED_BYTES.min(photos::MAX_PHOTO_PIXELS * bytes)
-            / (5000 * bytes)) as u32;
+        let h = (photos::MAX_DECODED_BYTES.min(photos::MAX_PHOTO_PIXELS * bytes) / (5000 * bytes))
+            as u32;
         clean(with(png_format(5000, h, depth, colour, trns)));
         let issues = with(png_format(5000, h + 1, depth, colour, trns));
         let found: Vec<_> = issues.iter().map(|i| i.message.as_str()).collect();
@@ -970,6 +970,40 @@ fn csv_over_the_cell_cap_is_not_parsed() {
         assert_eq!(issues[0].message, message);
         assert_eq!(issues[0].file.as_deref(), Some(path));
         assert_eq!((issues[0].row, issues[0].severity), (None, "error"));
+    }
+}
+
+/// A JPEG is decoded at a reduced scale only when both sides allow it. A
+/// narrow photo is decoded at full scale: the cap of 80 MB of pixels refuses
+/// it under 50 megapixels.
+#[test]
+fn jpeg_decoded_size_limit() {
+    let jpg = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    let with = |w, h| {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(jpg.clone(), jpeg_header(w, h));
+        check(&b)
+    };
+    // Full scale: 1920 x 13888 x 3 bytes is under 80 MB.
+    clean(with(1920, 13888));
+    // 50 megapixels at 1/2 scale: 37.5 MB.
+    clean(with(3840, 13020));
+    let cases = [
+        (1920, 13889, "full scale to 81 MB"),
+        (1920, 16383, "full scale to 95 MB"),
+        (3051, 16383, "full scale to 150 MB"),
+        (3839, 6947, "full scale to 81 MB"),
+    ];
+    for (w, h, decoded) in cases {
+        let issues = with(w, h);
+        let wanted = format!(
+            "photo too large for its shape: {w} x {h} pixels is decoded at {decoded} of pixels \
+             (max 80 MB): send a smaller photo"
+        );
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].message, wanted);
+        assert_eq!(issues[0].file.as_deref(), Some(jpg.as_str()));
+        assert_eq!(issues[0].severity, "error");
     }
 }
 
