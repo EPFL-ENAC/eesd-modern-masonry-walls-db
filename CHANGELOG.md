@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.7.0...v0.7.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **specimen:** plain text for a reference with no citation yet ([dd4a26a](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/dd4a26a340461c0756d5dd591f8f740534d016ba))
+* **specimen:** plain text for a reference with no citation yet ([f5d33cb](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/commit/f5d33cb796fe44624dbcddf4816ecd09d9c31a0b))
+
 ## [0.7.0](https://github.com/EPFL-ENAC/eesd-modern-masonry-walls-db/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 
