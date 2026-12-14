@@ -9,8 +9,10 @@ pub(crate) const NAME: &str = "SW0.1-new";
 /// The start of a JPEG of 2 x 1 pixels: SOI, an APP0 segment, the SOF0 header.
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x08a jpeg\xff\xc0\0\x0b\x08\0\x01\0\x02\x01\x01\x11\0";
 const WEBP: &[u8] = b"RIFF\x00\x00\x00\x00WEBPVP8 ";
-/// The start of a PNG of 2 x 1 pixels: the signature and the IHDR chunk.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01...";
+/// The start of an RGB PNG of 2 x 1 pixels, 8 bits: the signature, the IHDR
+/// chunk, and the first bytes of the IDAT chunk.
+const PNG: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01\x08\x02\0\0\0-crc\0\0\0\x03IDAT...";
 
 pub(crate) type Kit = BTreeMap<String, Vec<u8>>;
 
@@ -680,12 +682,156 @@ fn jpeg_header(w: u16, h: u16) -> Vec<u8> {
     out
 }
 
-/// The first bytes of a PNG whose IHDR chunk declares `w` x `h` pixels.
+/// The first bytes of an RGB PNG of 8 bits whose IHDR chunk declares `w` x
+/// `h` pixels.
 fn png_header(w: u32, h: u32) -> Vec<u8> {
+    png_format(w, h, 8, 2, false)
+}
+
+/// The same for a bit depth and a colour type (0 grey, 2 RGB, 3 palette, 4
+/// grey with alpha, 6 RGBA), with a tRNS chunk or not.
+fn png_format(w: u32, h: u32, depth: u8, colour: u8, trns: bool) -> Vec<u8> {
     let mut out = PNG[..16].to_vec();
     out.extend(w.to_be_bytes());
     out.extend(h.to_be_bytes());
+    out.extend([depth, colour]);
+    out.extend(b"\0\0\0-crc\0\0\0\x04tEXtnote-crc");
+    if trns {
+        out.extend(b"\0\0\0\x02tRNS\0\0-crc");
+    }
+    out.extend(b"\0\0\0\x03IDAT...");
     out
+}
+
+/// The decoded pixels of a PNG are 80 MB at most: 20 megapixels of RGBA at 8
+/// bits. A grey image of 8 bits reaches the pixel cap first.
+#[test]
+fn png_decoded_size_limit() {
+    let png = format!("09_fig_materials/fig_mat_{NAME}.png");
+    let with = |image: Vec<u8>| {
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(png.clone(), image);
+        check(&b)
+    };
+    // (bit depth, colour type, tRNS, bytes per pixel)
+    let formats = [
+        (8, 0, false, 1),
+        (1, 0, true, 2),
+        (16, 0, false, 2),
+        (8, 4, false, 2),
+        (8, 3, false, 3),
+        (8, 2, false, 3),
+        (4, 3, true, 4),
+        (8, 2, true, 4),
+        (8, 6, false, 4),
+        (16, 4, false, 4),
+        (16, 2, false, 6),
+        (16, 2, true, 8),
+        (16, 6, false, 8),
+    ];
+    for (depth, colour, trns, bytes) in formats {
+        // The largest height that passes for a width of 5000 pixels.
+        let h = (photos::MAX_PNG_DECODED_BYTES.min(photos::MAX_PHOTO_PIXELS * bytes)
+            / (5000 * bytes)) as u32;
+        clean(with(png_format(5000, h, depth, colour, trns)));
+        let issues = with(png_format(5000, h + 1, depth, colour, trns));
+        let found: Vec<_> = issues.iter().map(|i| i.message.as_str()).collect();
+        let megapixels = (h + 1) as f64 * 5000.0 / 1e6;
+        let wanted = match bytes {
+            1 => format!(
+                "photo too large: 5000 x {} pixels (max 50 megapixels)",
+                h + 1
+            ),
+            _ => format!(
+                "PNG too large: {megapixels:.1} megapixels at {bytes} bytes per pixel (max 80 \
+                 MB of pixels): send a JPEG or a smaller PNG"
+            ),
+        };
+        assert_eq!(found, [wanted], "{depth} {colour} {trns}");
+        assert_eq!(issues[0].file.as_deref(), Some(png.as_str()));
+        assert_eq!(issues[0].severity, "error");
+    }
+    let issues = with(png_format(8177, 4921, 16, 6, false));
+    assert_eq!(
+        issues[0].message,
+        "PNG too large: 40.2 megapixels at 8 bytes per pixel (max 80 MB of pixels): send a \
+         JPEG or a smaller PNG"
+    );
+    // A bit depth that the colour type does not have, and no IDAT chunk.
+    for bad in [
+        png_format(2, 1, 16, 3, false),
+        png_format(2, 1, 4, 2, false),
+    ] {
+        assert_eq!(
+            msgs(&{
+                let mut b = photos("DIC + ACDM v2.0");
+                b.insert(png.clone(), bad);
+                b
+            }),
+            ["not a PNG image"]
+        );
+    }
+    let end = PNG.len() - 7;
+    let no_pixels = [&PNG[..end], b"IEND"].concat();
+    let found = with(no_pixels);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].message, "not a PNG image");
+}
+
+/// A file that starts with the first line of a Git LFS pointer and is over
+/// 1024 bytes is not a pointer: the validator does not read it whole.
+#[test]
+fn a_large_file_with_a_pointer_line_is_not_read() {
+    use std::io::{Seek, SeekFrom, Write};
+    let jpg = format!("07_fig_setup/fig_setup_{NAME}.jpg");
+    let dir = tempfile::tempdir().unwrap();
+    // `len` bytes: the pointer line, then NUL bytes that take no time to
+    // write, then a size line of 4301 digits. The check of a pointer returns
+    // `Err` for that line, so `Ok` tells that the file was not read.
+    let check_len = |len: u64| {
+        let mut files = Vec::new();
+        for (n, (p, data)) in photos("DIC + ACDM v2.0").iter().enumerate() {
+            let local = dir.path().join(format!("file-{n}"));
+            std::fs::write(&local, data).unwrap();
+            if *p == jpg {
+                let tail = format!("\nsize {}\n", "9".repeat(4301));
+                let mut file = std::fs::File::create(&local).unwrap();
+                file.write_all(LFS_POINTER).unwrap();
+                file.seek(SeekFrom::Start(len - tail.len() as u64)).unwrap();
+                file.write_all(tail.as_bytes()).unwrap();
+                assert_eq!(file.metadata().unwrap().len(), len);
+            }
+            files.push((p.clone(), local));
+        }
+        check_submission(&files, &DATASET, None)
+    };
+    let messages = |len| -> Vec<String> {
+        let issues = check_len(len).unwrap();
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.file.as_deref() == Some(jpg.as_str()))
+        );
+        issues.into_iter().map(|i| i.message).collect()
+    };
+    assert_eq!(
+        messages(1 << 30),
+        ["photo larger than 20 MB", "not a JPG image"]
+    );
+    assert_eq!(messages(5000), ["not a JPG image"]);
+
+    // The limit: a pointer of 1024 bytes passes, one of 1025 bytes does not.
+    let padded = |len: usize| {
+        let mut pointer = lfs_pointer(1000);
+        pointer.resize(len, b'\n');
+        let mut b = photos("DIC + ACDM v2.0");
+        b.insert(jpg.clone(), pointer);
+        check(&b)
+    };
+    clean(padded(MAX_POINTER_BYTES as usize));
+    let issues = padded(MAX_POINTER_BYTES as usize + 1);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].message, "not a JPG image");
 }
 
 /// The pixel count comes from the header: no test writes a large image.
@@ -699,10 +845,12 @@ fn photo_pixel_limit() {
         b.insert(png.clone(), image);
         check(&b)
     };
+    // A grey PNG of 8 bits has 1 byte a pixel: the pixel cap comes first.
+    let grey = |w, h| png_format(w, h, 8, 0, false);
     // The largest photo of the dataset (40.2 megapixels), and the limit.
-    clean(with(jpeg_header(8177, 4921), png_header(8177, 4921)));
-    clean(with(jpeg_header(10_000, 5000), png_header(50_000_000, 1)));
-    let issues = with(jpeg_header(10_000, 5001), png_header(50_000_001, 1));
+    clean(with(jpeg_header(8177, 4921), grey(8177, 4921)));
+    clean(with(jpeg_header(10_000, 5000), grey(50_000_000, 1)));
+    let issues = with(jpeg_header(10_000, 5001), grey(50_000_001, 1));
     let found: Vec<_> = issues
         .iter()
         .map(|i| (i.file.as_deref().unwrap(), i.message.as_str(), i.severity))

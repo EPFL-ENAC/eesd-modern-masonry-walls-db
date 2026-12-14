@@ -24,6 +24,13 @@ const WEBP_QUALITY: f32 = 85.0;
 /// declare a far larger image, and the decode then takes the memory of the
 /// pod.
 pub const MAX_PHOTO_PIXELS: u64 = 50_000_000;
+/// The most bytes of the decoded pixels of a PNG: width x height x channels
+/// x bytes per sample. This is an RGBA image of 20 megapixels at 8 bits, or
+/// an RGB one of 26.6 megapixels. The pixel cap alone does not bound a PNG:
+/// the decode holds every pixel, at up to 8 bytes each, and an image with an
+/// alpha channel took 4.3 MiB for each MB of pixels (658 MiB for 150 MB).
+/// A JPEG is decoded to 3 bytes a pixel.
+pub const MAX_PNG_DECODED_BYTES: u64 = 80_000_000;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -42,11 +49,48 @@ pub fn check_pixels(width: u64, height: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// The (width, height) that the header of a JPEG or PNG file declares: the
-/// IHDR chunk of a PNG, the first SOF segment of a JPEG. None when the file
-/// has no such header, or a side of 0. Reads the header only, and skips the
-/// other JPEG segments.
-pub fn header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(u32, u32)>> {
+/// `Err` when the decoded pixels of a PNG of this size are over
+/// `MAX_PNG_DECODED_BYTES`. `pixel_bytes` is channels x bytes per sample.
+pub fn check_png_bytes(width: u64, height: u64, pixel_bytes: u64) -> Result<(), String> {
+    let pixels = width.saturating_mul(height);
+    if pixels.saturating_mul(pixel_bytes) > MAX_PNG_DECODED_BYTES {
+        let megapixels = pixels as f64 / 1e6;
+        let max = MAX_PNG_DECODED_BYTES / 1_000_000;
+        return Err(format!(
+            "PNG too large: {megapixels:.1} megapixels at {pixel_bytes} bytes per pixel (max \
+             {max} MB of pixels): send a JPEG or a smaller PNG"
+        ));
+    }
+    Ok(())
+}
+
+/// What the header of a photo declares.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Header {
+    pub width: u32,
+    pub height: u32,
+    /// Of a PNG, the bytes of one decoded pixel: channels x bytes per sample,
+    /// as `decode` gives them. None for a JPEG.
+    pub png_pixel_bytes: Option<u8>,
+}
+
+impl Header {
+    /// `Err` with the message of the issue when the photo is over a cap.
+    pub fn check(&self) -> Result<(), String> {
+        let (w, h) = (self.width as u64, self.height as u64);
+        check_pixels(w, h)?;
+        match self.png_pixel_bytes {
+            Some(bytes) => check_png_bytes(w, h, bytes as u64),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The header of a JPEG or PNG file: of a PNG, the IHDR chunk and whether a
+/// tRNS chunk comes before the pixels; of a JPEG, the first SOF segment. None
+/// when the file has no such header, or a side of 0. Reads the header only,
+/// and skips the other chunks and segments.
+pub fn header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<Header>> {
     file.rewind()?;
     match read_header_size(file) {
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => Ok(None),
@@ -54,7 +98,7 @@ pub fn header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(u
     }
 }
 
-fn read_header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(u32, u32)>> {
+fn read_header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<Header>> {
     // The next `n` bytes, at the start of the array.
     fn next<R: BufRead>(file: &mut R, n: usize) -> std::io::Result<[u8; 16]> {
         let mut out = [0u8; 16];
@@ -62,7 +106,14 @@ fn read_header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(
         Ok(out)
     }
     let be = |b: &[u8]| b.iter().fold(0u32, |n, &x| n << 8 | x as u32);
-    let sized = |w: u32, h: u32| Ok((w > 0 && h > 0).then_some((w, h)));
+    let sized = |width: u32, height: u32, png_pixel_bytes: Option<u8>| {
+        let header = Header {
+            width,
+            height,
+            png_pixel_bytes,
+        };
+        Ok((width > 0 && height > 0).then_some(header))
+    };
     let head = next(file, 2)?;
     if head[..2] == *b"\x89P" {
         if next(file, 6)?[..6] != *b"NG\r\n\x1a\n" {
@@ -73,7 +124,33 @@ fn read_header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(
         if chunk[..8] != *b"\0\0\0\x0dIHDR" {
             return Ok(None);
         }
-        return sized(be(&chunk[8..12]), be(&chunk[12..16]));
+        // Bit depth, colour type, 3 more bytes, and the CRC.
+        let format = next(file, 9)?;
+        // The decode gives 8 bits for a palette and for less than 8 bits.
+        let (channels, sample) = match (format[1], format[0]) {
+            (0, 1 | 2 | 4 | 8) | (3, 1 | 2 | 4 | 8) | (2 | 4 | 6, 8) => (format[1], 1),
+            (0 | 2 | 4 | 6, 16) => (format[1], 2),
+            _ => return Ok(None),
+        };
+        // Grey, RGB, palette (as RGB), grey with alpha, RGBA.
+        let mut channels = [1, 0, 3, 3, 2, 0, 4][channels as usize];
+        // The chunks before the pixels: a tRNS chunk adds an alpha channel.
+        loop {
+            let chunk = next(file, 8)?;
+            match &chunk[4..8] {
+                b"IDAT" => break,
+                b"IEND" => return Ok(None),
+                b"tRNS" if channels != 2 && channels != 4 => channels += 1,
+                _ => {}
+            }
+            // The content and the CRC.
+            file.seek_relative(be(&chunk[..4]) as i64 + 4)?;
+        }
+        return sized(
+            be(&chunk[8..12]),
+            be(&chunk[12..16]),
+            Some(channels * sample),
+        );
     }
     if head[..2] != [0xFF, 0xD8] {
         return Ok(None);
@@ -98,7 +175,7 @@ fn read_header_size<R: BufRead + Seek>(file: &mut R) -> std::io::Result<Option<(
         // precision, height, width.
         if matches!(marker, 0xC0..=0xCF) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
             let frame = next(file, 5)?;
-            return sized(be(&frame[3..5]), be(&frame[1..3]));
+            return sized(be(&frame[3..5]), be(&frame[1..3]), None);
         }
         let Some(skip) = length.checked_sub(2) else {
             return Ok(None);
@@ -139,6 +216,8 @@ pub fn decode(path: &Path, width: u32) -> Result<DynamicImage, Error> {
         .into_decoder()?;
     let (w, h) = decoder.dimensions();
     check_pixels(w as u64, h as u64)?;
+    let pixel_bytes = decoder.color_type().bytes_per_pixel();
+    check_png_bytes(w as u64, h as u64, pixel_bytes as u64)?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -298,14 +377,8 @@ pub(crate) mod tests {
     fn declare(mut data: Vec<u8>, w: u32, h: u32) -> Vec<u8> {
         if data.starts_with(b"\x89PNG") {
             data.splice(16..24, [w.to_be_bytes(), h.to_be_bytes()].concat());
-            let mut crc = u32::MAX;
-            for &byte in &data[12..29] {
-                crc ^= byte as u32;
-                for _ in 0..8 {
-                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
-                }
-            }
-            data.splice(29..33, (!crc).to_be_bytes());
+            let crc = crc32(&data[12..29]);
+            data.splice(29..33, crc.to_be_bytes());
             return data;
         }
         // SOF0 or SOF2: marker, length 17 (3 components), precision 8.
@@ -314,6 +387,44 @@ pub(crate) mod tests {
         let size = [(h as u16).to_be_bytes(), (w as u16).to_be_bytes()].concat();
         data.splice(at..at + 4, size);
         data
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = u32::MAX;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            }
+        }
+        !crc
+    }
+
+    /// A PNG of 3 x 2 pixels of a bit depth and a colour type (0 grey, 2 RGB,
+    /// 3 palette, 4 grey with alpha, 6 RGBA), with a tRNS chunk or not.
+    fn png_of(depth: u8, colour: u8, trns: bool) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            out.extend((data.len() as u32).to_be_bytes());
+            let body = [kind, data].concat();
+            out.extend(&body);
+            out.extend(crc32(&body).to_be_bytes());
+        };
+        chunk(b"IHDR", &[0, 0, 0, 3, 0, 0, 0, 2, depth, colour, 0, 0, 0]);
+        if colour == 3 {
+            chunk(b"PLTE", &[10, 20, 30, 40, 50, 60]);
+        }
+        if trns {
+            chunk(b"tRNS", &[0; 6][..[2, 0, 6, 1][colour as usize]]);
+        }
+        let samples = [1, 0, 3, 1, 2, 0, 4][colour as usize];
+        let row = vec![0u8; 1 + (3 * samples * depth as usize).div_ceil(8)];
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&[row.clone(), row].concat()).unwrap();
+        chunk(b"IDAT", &z.finish().unwrap());
+        chunk(b"IEND", &[]);
+        out
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
@@ -325,6 +436,10 @@ pub(crate) mod tests {
     }
 
     fn header(data: &[u8]) -> Option<(u32, u32)> {
+        full_header(data).map(|h| (h.width, h.height))
+    }
+
+    fn full_header(data: &[u8]) -> Option<Header> {
         header_size(&mut std::io::Cursor::new(data)).unwrap()
     }
 
@@ -393,6 +508,80 @@ pub(crate) mod tests {
         assert_eq!(decode(&path, 512).unwrap().width(), 8);
         std::fs::write(&path, declare(png(8, 8), 8, 8)).unwrap();
         assert_eq!(decode(&path, 512).unwrap().width(), 8);
+    }
+
+    /// The bytes per pixel that the header check counts are those of the
+    /// decoded image, for each format and with a tRNS chunk.
+    #[test]
+    fn png_pixel_bytes_are_those_of_the_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo");
+        // (bit depth, colour type, tRNS, bytes per pixel)
+        let formats = [
+            (1, 0, false, 1),
+            (8, 0, false, 1),
+            (4, 0, true, 2),
+            (16, 0, false, 2),
+            (16, 0, true, 4),
+            (8, 2, false, 3),
+            (8, 2, true, 4),
+            (16, 2, false, 6),
+            (16, 2, true, 8),
+            (2, 3, false, 3),
+            (8, 3, true, 4),
+            (8, 4, false, 2),
+            (16, 4, false, 4),
+            (8, 6, false, 4),
+            (16, 6, false, 8),
+        ];
+        for (depth, colour, trns, bytes) in formats {
+            let data = png_of(depth, colour, trns);
+            let case = format!("{depth} {colour} {trns}");
+            let header = full_header(&data).expect(&case);
+            assert_eq!((header.width, header.height), (3, 2), "{case}");
+            assert_eq!(header.png_pixel_bytes, Some(bytes), "{case}");
+            std::fs::write(&path, &data).unwrap();
+            let image = decode(&path, 512).expect(&case);
+            assert_eq!(image.color().bytes_per_pixel(), bytes, "{case}");
+        }
+        assert_eq!(full_header(&jpeg(8, 8, 1)).unwrap().png_pixel_bytes, None);
+        // A bit depth that the colour type does not have.
+        assert_eq!(full_header(&png_of(16, 3, false)), None);
+    }
+
+    #[test]
+    fn png_decoded_size_limit() {
+        // 20 megapixels of RGBA at 8 bits pass, and the same bytes of the
+        // other formats.
+        assert_eq!(check_png_bytes(10_000, 2666, 3), Ok(()));
+        assert_eq!(check_png_bytes(10_000, 2000, 4), Ok(()));
+        assert_eq!(check_png_bytes(10_000, 1333, 6), Ok(()));
+        assert_eq!(check_png_bytes(10_000, 1000, 8), Ok(()));
+        assert!(check_png_bytes(10_000, 2667, 3).is_err());
+        assert!(check_png_bytes(10_000, 1334, 6).is_err());
+        assert_eq!(
+            check_png_bytes(10_000, 1001, 8).unwrap_err(),
+            "PNG too large: 10.0 megapixels at 8 bytes per pixel (max 80 MB of pixels): send a \
+             JPEG or a smaller PNG"
+        );
+        assert!(check_png_bytes(u64::MAX, u64::MAX, 8).is_err());
+
+        // The decode refuses the header before the pixels: RGBA at 8 bits.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo");
+        std::fs::write(&path, declare(png(8, 8), 10_000, 2001)).unwrap();
+        let wanted = "PNG too large: 20.0 megapixels at 4 bytes per pixel (max 80 MB of pixels): \
+                      send a JPEG or a smaller PNG";
+        for width in WEB_WIDTHS {
+            assert_eq!(decode(&path, width).unwrap_err().to_string(), wanted);
+            let e = web_version(&path, width, &mut Timing::default()).unwrap_err();
+            assert_eq!(e.to_string(), wanted);
+        }
+        // With a tRNS chunk, an RGB image of 8 bits is decoded to 4 bytes.
+        let trns = declare(png_of(8, 2, true), 10_000, 2001);
+        std::fs::write(&path, &trns).unwrap();
+        assert_eq!(decode(&path, 512).unwrap_err().to_string(), wanted);
+        assert_eq!(full_header(&trns).unwrap().check().unwrap_err(), wanted);
     }
 
     #[test]

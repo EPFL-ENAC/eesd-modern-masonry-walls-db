@@ -59,6 +59,9 @@ const MAX_CSV_BYTES: u64 = 16 << 20;
 /// has 27 020 cells. A row and a cell each cost 24 bytes or more, so the
 /// bytes alone are no limit: 16 MiB of `1,2` lines took 672 MiB.
 const MAX_CSV_CELLS: usize = 1_000_000;
+/// The most bytes of a Git LFS pointer: the validator reads a pointer whole.
+/// A pointer of Git LFS is under 200 bytes.
+const MAX_POINTER_BYTES: u64 = 1024;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
@@ -847,7 +850,9 @@ fn check_photos(
             .take(LFS_POINTER.len() as u64)
             .read_to_end(&mut head)
             .map_err(failed)?;
-        let pointer = head == LFS_POINTER;
+        // A pointer is under 200 bytes. A longer file with its first line is
+        // not a pointer, and is not read whole.
+        let pointer = head == LFS_POINTER && size <= MAX_POINTER_BYTES;
         if pointer {
             file.read_to_end(&mut head).map_err(failed)?;
             size = pointer_size(&head)?.unwrap_or(head.len() as u64);
@@ -871,8 +876,8 @@ fn check_photos(
             // A file over MAX_PHOTO_BYTES has its issue: no scan of it.
             match photos::header_size(&mut BufReader::new(&file)).map_err(failed)? {
                 None => issues.push(not_image()),
-                Some((w, h)) => {
-                    if let Err(message) = photos::check_pixels(w as u64, h as u64) {
+                Some(header) => {
+                    if let Err(message) = header.check() {
                         issues.push(issue(message, p));
                     }
                 }

@@ -68,8 +68,10 @@ parts. See [Kept uploads](#kept-uploads).
    `POST /contributions`, and after 10 contributions in one hour. The polls
    of a job do not count. The client is the last `X-Forwarded-For` entry,
    else the peer address. The upload caps are in [Settings](#settings).
-   Two more caps are constants of the code: a CSV is 16 MiB and 1 000 000
-   cells at most, and a photo is 50 megapixels at most (see steps 3 and 5).
+   More caps are constants of the code: a CSV is 16 MiB and 1 000 000
+   cells at most, a photo is 50 megapixels at most, the decoded pixels of a
+   PNG are 80 MB at most, and a Git LFS pointer is 1024 bytes at most (see
+   steps 3 and 5).
 2. Intake (`src/upload.rs`). Each `files` part goes to a file in a temporary
    folder while it arrives. A `.zip`, `.tar.gz` or `.tgz` part is expanded one
    entry at a time, then removed. The rules are those of
@@ -103,6 +105,19 @@ parts. See [Kept uploads](#kept-uploads).
      without such a header gives `not a JPG image` or `not a PNG image`. A
      Git LFS pointer has no header and no pixel check. A photo is also 20 MB
      at most (`photo larger than 20 MB`).
+   - The decoded pixels of a PNG are 80 MB at most (`MAX_PNG_DECODED_BYTES`):
+     width x height x channels x bytes per sample, from the IHDR chunk. A
+     tRNS chunk before the pixels adds an alpha channel, and a palette counts
+     as RGB. That is 26.6 megapixels of RGB at 8 bits, 20 of RGBA at 8 bits,
+     13.3 of RGB at 16 bits and 10 of RGBA at 16 bits. A larger PNG gives the
+     error issue
+     `PNG too large: M megapixels at B bytes per pixel (max 80 MB of pixels): send a JPEG or a smaller PNG`.
+     The pixel cap alone does not bound a PNG: see
+     [Memory of the caps](#memory-of-the-caps). The dataset has no PNG photo.
+   - A Git LFS pointer is 1024 bytes at most (a real one is under 200 bytes).
+     The validator reads a pointer whole. It does not read a longer file that
+     starts with the first line of a pointer: that file is a photo like any
+     other, and gives `not a JPG image` or `not a PNG image`.
 4. `/contributions` only. Without GitHub credentials it answers 503. An
    invalid contributor gives 422, a refused upload gives 400, and an error
    issue of the intake gives 422 with the report. With a field `upload`, the
@@ -114,9 +129,10 @@ parts. See [Kept uploads](#kept-uploads).
    them the upload skips the photos with a warning. Each photo
    (`07_fig_setup/` to `10_fig_cracks/`, JPEG or PNG) gets two WebP web
    versions, 512 px and 1920 px wide, quality 85. The service does one photo
-   at a time. The decode has the same cap of 50 megapixels as the validator
-   (one constant, `MAX_PHOTO_PIXELS`): it reads the header, and refuses a
-   larger photo before it allocates the pixels.
+   at a time. The decode has the same caps as the validator, from the same
+   constants (`MAX_PHOTO_PIXELS`, and `MAX_PNG_DECODED_BYTES` for a PNG): it
+   reads the header, and refuses a larger photo before it allocates the
+   pixels.
 6. Git LFS (`src/lfs.rs`). The patterns come from `.gitattributes` on the
    base branch. Each tracked file is hashed and sent with the batch API: a
    new token for each batch of 20 objects, 4 uploads at a time. A photo that
@@ -252,6 +268,11 @@ differ.
 - The validator refuses a JPEG or PNG photo that has the first bytes of its
   type but no header with a size. `mmw_data.validate` checks the first bytes
   only.
+- A PNG whose decoded pixels are over 80 MB is refused by the validator and
+  by the decode. Pillow and `mmw_data.validate` have no such cap.
+- A file over 1024 bytes that starts with the first line of a Git LFS
+  pointer is not a pointer. `mmw_data.validate` reads it whole and takes it
+  as a pointer.
 - Two more settings, for the tests and the benchmark: `GITHUB_API_URL` and
   `GITHUB_RAW_URL`. One more for the photos: `WEB_DECODE`.
 
@@ -357,6 +378,64 @@ The same submission went to the two backends on the dev cluster: a zip of
 The Rust image of that day was the same binary on `scratch`. The image of
 this folder adds Chainguard's static base to that binary: 5 225 735 bytes
 for `docker save | gzip`, against 5 147 846 bytes on `scratch`.
+
+### Memory of the caps (2026-12-14)
+
+Peak memory of the release binary on macOS arm64 (`/usr/bin/time -l`,
+maximum resident set size), for files at the caps. These numbers are not
+from the musl image and not from a pod.
+
+`eesd-import validate` on a submission with one CSV of 16 MiB:
+
+| Content of the CSV | No cell cap | With the cell cap |
+| --- | --- | --- |
+| `1,2` lines | 672 MiB | 101 MiB |
+| Commas only | 412 MiB | 51 MiB |
+| Line ends only | 412 MiB | 51 MiB |
+| A normal submission, for comparison | 11 MiB | 11 MiB |
+
+`eesd-import web PHOTO 1920 OUT` on a PNG of 50 megapixels (10000 x 5000),
+with the pixel cap only. Each file is under 1 MB:
+
+| PNG | Peak |
+| --- | --- |
+| RGB, 8 bits | 195 MiB |
+| RGBA, 8 bits | 460 MiB |
+| RGB, 16 bits | 481 MiB |
+| RGBA, 16 bits | 649 MiB |
+
+The same command on the largest PNG that passes the cap of 80 MB, for three
+shapes: 10000 px wide, 2288 px wide, and 1920 px wide (not resized). The
+last column is the highest peak of the three shapes, and of the width 512.
+
+| PNG | 10000 px wide | 2288 px wide | 1920 px wide | Highest |
+| --- | --- | --- | --- | --- |
+| RGB, 8 bits (26.6 megapixels) | 107 MiB | 234 MiB | 231 MiB | 234 MiB |
+| RGBA, 8 bits (20 megapixels) | 190 MiB | 356 MiB | 354 MiB | 356 MiB |
+| RGB, 16 bits (13.3 megapixels) | 135 MiB | 198 MiB | 145 MiB | 198 MiB |
+| RGBA, 16 bits (10 megapixels) | 137 MiB | 224 MiB | 220 MiB | 262 MiB |
+
+The highest peak of RGBA at 16 bits is for 610 x 16383. A photo that is
+1920 px wide or less is not resized, and the WebP encode then holds the
+whole image. With a cap of 150 MB, an RGBA PNG of 2288 x 16383 at 8 bits
+took 658 MiB.
+
+The same command on a progressive JPEG of 50 megapixels. A JPEG has the pixel
+cap only:
+
+| JPEG | 1920 px | 512 px |
+| --- | --- | --- |
+| 10000 x 5000, 4:2:0 | 203 MiB | 155 MiB |
+| 10000 x 5000, 4:4:4 | 353 MiB | 298 MiB |
+| 7071 x 7071, 4:4:4 | 367 MiB | 299 MiB |
+| 1920 x 16383, 4:2:0 (31.5 megapixels) | 319 MiB | 132 MiB |
+| 1920 x 16383, 4:4:4 (31.5 megapixels) | 409 MiB | 234 MiB |
+| 3051 x 16383, 4:2:0 | 421 MiB | 173 MiB |
+| 3051 x 16383, 4:4:4 | 473 MiB | 317 MiB |
+
+A JPEG that is less than 3840 px wide or high is decoded at full scale for
+the 1920 px version. The three last rows are over 400 MiB: the caps do not
+bound that shape.
 
 ### Local benchmark (2026-12-10, Docker Desktop on an Apple M-series, linux/arm64)
 
