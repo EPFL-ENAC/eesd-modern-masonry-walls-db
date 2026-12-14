@@ -16,9 +16,10 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
+use crate::photos;
 use crate::upload::Issue;
 
 pub const DATABASE_CSV: &str = "ModernMasonryDatabase_EIA_Database.csv";
@@ -50,6 +51,10 @@ const PHOTO_FOLDERS: [(&str, &str); 4] = [
 const PHOTO_TYPES: [&str; 3] = ["jpg", "jpeg", "png"];
 const WEB_WIDTHS: [&str; 2] = ["512", "1920"];
 const MAX_PHOTO_BYTES: u64 = 20 << 20;
+/// The most bytes of a CSV that the validator reads. The largest CSV of the
+/// dataset is 227 KB. The validator holds a CSV whole in memory, and a CSV of
+/// hundreds of MiB takes the memory of the pod.
+const MAX_CSV_BYTES: u64 = 16 << 20;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
@@ -443,8 +448,25 @@ fn reference_ids(text: &str) -> Result<HashSet<String>, String> {
 /// The submitted files: relative path -> local file.
 type Files<'a> = BTreeMap<&'a str, &'a Path>;
 
-fn read(files: &Files, path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(files[path]).map_err(|e| format!("could not read {path}: {e}"))
+/// The bytes of a submitted CSV. A CSV over `MAX_CSV_BYTES` is not read: it
+/// gets an issue, and None tells the caller to skip its checks.
+fn read(files: &Files, path: &str, issues: &mut Vec<Issue>) -> Result<Option<Vec<u8>>, String> {
+    let failed = |e: std::io::Error| format!("could not read {path}: {e}");
+    let file = std::fs::File::open(files[path]).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    if size > MAX_CSV_BYTES {
+        let (mib, max) = (size.div_ceil(1 << 20), MAX_CSV_BYTES >> 20);
+        issues.push(issue(
+            format!("CSV too large: {mib} MiB (max {max} MiB)"),
+            path,
+        ));
+        return Ok(None);
+    }
+    let mut data = Vec::with_capacity(size as usize);
+    file.take(MAX_CSV_BYTES)
+        .read_to_end(&mut data)
+        .map_err(failed)?;
+    Ok(Some(data))
 }
 
 /// The submitted specimens, in the order of their rows.
@@ -458,8 +480,8 @@ struct Specimens {
 /// and their order are those of the Python `check_submission`.
 ///
 /// `bundle` is the accepted upload (`upload::Bundle`): relative path -> local
-/// file. Each file is read when its check needs it; of a photo, the first
-/// bytes only. `references_csv` (01_references of the dataset) adds its
+/// file. Each file is read when its check needs it: a CSV up to
+/// `MAX_CSV_BYTES`, and of a photo the header only. `references_csv` (01_references of the dataset) adds its
 /// references to the known ones.
 ///
 /// `Err` holds a message for the log, where the Python check raises an
@@ -482,19 +504,27 @@ pub fn check_submission(
     }
     let ds = Dataset::new(dataset_csv, references_csv)?;
     let mut issues = Vec::new();
-    let submitted = match files.contains_key(REFERENCES_CSV) {
-        true => check_references(&read(&files, REFERENCES_CSV)?, &ds, &mut issues)?,
-        false => HashSet::new(),
+    let mut submitted = HashSet::new();
+    if files.contains_key(REFERENCES_CSV)
+        && let Some(data) = read(&files, REFERENCES_CSV, &mut issues)?
+    {
+        submitted = check_references(&data, &ds, &mut issues)?;
+    }
+    // A Database CSV over the cap is unusable: no specimens.
+    let specimens = match read(&files, DATABASE_CSV, &mut issues)? {
+        Some(database) => check_database(&database, &ds, &submitted, &mut issues)?,
+        None => None,
     };
-    let database = read(&files, DATABASE_CSV)?;
-    if let Some(specimens) = check_database(&database, &ds, &submitted, &mut issues)? {
-        drop(database);
+    if let Some(specimens) = specimens {
         check_files(&files, &specimens, &ds, &mut issues);
         check_photos(&files, &specimens, &ds, &mut issues)?;
     }
     for path in files.keys() {
-        if CURVE_FOLDERS.iter().any(|f| f.0 == top(path)) && path.ends_with(".csv") {
-            check_curve(path, &read(&files, path)?, &mut issues)?;
+        if CURVE_FOLDERS.iter().any(|f| f.0 == top(path))
+            && path.ends_with(".csv")
+            && let Some(data) = read(&files, path, &mut issues)?
+        {
+            check_curve(path, &data, &mut issues)?;
         }
     }
     Ok(issues)
@@ -769,8 +799,8 @@ fn check_photos(
             ));
             continue;
         };
-        // The first bytes tell the type. The whole file is read only when it
-        // is a Git LFS pointer.
+        // The first bytes tell the type. A Git LFS pointer is read whole. Of
+        // a JPEG or PNG photo, the header gives the pixel size.
         let failed = |e: std::io::Error| format!("could not read {p}: {e}");
         let mut file = std::fs::File::open(local).map_err(failed)?;
         let mut size = file.metadata().map_err(failed)?.len();
@@ -794,8 +824,21 @@ fn check_photos(
             "png" => b"\x89PNG\r\n\x1a\n",
             _ => b"RIFF",
         };
-        if !pointer && !head.starts_with(magic) {
-            issues.push(issue(format!("not a {} image", ext.to_uppercase()), p));
+        let not_image = || issue(format!("not a {} image", ext.to_uppercase()), p);
+        if pointer {
+            // The photo is on the LFS server: no header here.
+        } else if !head.starts_with(magic) {
+            issues.push(not_image());
+        } else if width.is_none() && size <= MAX_PHOTO_BYTES {
+            // A file over MAX_PHOTO_BYTES has its issue: no scan of it.
+            match photos::header_size(&mut BufReader::new(&file)).map_err(failed)? {
+                None => issues.push(not_image()),
+                Some((w, h)) => {
+                    if let Err(message) = photos::check_pixels(w as u64, h as u64) {
+                        issues.push(issue(message, p));
+                    }
+                }
+            }
         }
         if width.is_some() {
             webs.push((folder, s, p));

@@ -78,7 +78,21 @@ parts. See [Kept uploads](#kept-uploads).
    [The two validators](#the-two-validators). The reference dataset and its
    References CSV come from the raw URL of the base branch. The service
    keeps them for 600 s. A failed refresh keeps the old copy. `/validate`
-   answers 503 when it has no copy.
+   answers 503 when it has no copy. The validator has two caps of its own,
+   because the upload caps let a file of 1 GiB in:
+   - A CSV of the submission (the Database CSV, the References CSV, each
+     curve) is 16 MiB at most. The largest CSV of the dataset is 227 KB. The
+     validator reads the size before the content. It does not read a larger
+     CSV, and gives the error issue `CSV too large: N MiB (max 16 MiB)` on
+     that file. The checks that need the content of that file do not run.
+   - A photo is 50 megapixels at most (width x height). The largest photo of
+     the dataset is 8177 x 4921 (40.2 megapixels). The validator reads the
+     size from the header only: the IHDR chunk of a PNG, the SOF segment of a
+     JPEG. A larger photo gives the error issue
+     `photo too large: W x H pixels (max 50 megapixels)`. A JPEG or PNG
+     without such a header gives `not a JPG image` or `not a PNG image`. A
+     Git LFS pointer has no header and no pixel check. A photo is also 20 MB
+     at most (`photo larger than 20 MB`).
 4. `/contributions` only. Without GitHub credentials it answers 503. An
    invalid contributor gives 422, a refused upload gives 400, and an error
    issue of the intake gives 422 with the report. With a field `upload`, the
@@ -90,7 +104,9 @@ parts. See [Kept uploads](#kept-uploads).
    them the upload skips the photos with a warning. Each photo
    (`07_fig_setup/` to `10_fig_cracks/`, JPEG or PNG) gets two WebP web
    versions, 512 px and 1920 px wide, quality 85. The service does one photo
-   at a time.
+   at a time. The decode has the same cap of 50 megapixels as the validator
+   (one constant, `MAX_PHOTO_PIXELS`): it reads the header, and refuses a
+   larger photo before it allocates the pixels.
 6. Git LFS (`src/lfs.rs`). The patterns come from `.gitattributes` on the
    base branch. Each tracked file is hashed and sent with the batch API: a
    new token for each batch of 20 objects, 4 uploads at a time. A photo that
@@ -218,7 +234,14 @@ differ.
   takes HTTP/2 by default when the server has it.
 - CMYK JPEG photos: refused (Pillow converted them).
 - A palette PNG with transparency gives an RGBA WebP here. Python gave RGB.
-- No guard on the pixel count of a photo (Pillow refuses decompression bombs).
+- A photo over 50 megapixels is refused by the validator and by the decode.
+  Pillow refused a photo over about 179 megapixels at the decode, and
+  `mmw_data.validate` has no pixel check.
+- The validator does not read a CSV over 16 MiB. `mmw_data.validate` has no
+  such cap.
+- The validator refuses a JPEG or PNG photo that has the first bytes of its
+  type but no header with a size. `mmw_data.validate` checks the first bytes
+  only.
 - Two more settings, for the tests and the benchmark: `GITHUB_API_URL` and
   `GITHUB_RAW_URL`. One more for the photos: `WEB_DECODE`.
 
