@@ -290,7 +290,7 @@
       "data": "Data source",
       "copyBib": "Copy BibTeX",
       "downloadBib": "Download .bib",
-      "handoff-Q7-citation": "[Citation pending, open question 7]",
+      "noCitation": "Citation not available yet.",
       "noBib": "No BibTeX entry for this reference.",
       "bibCopied": "BibTeX copied",
       "desc": {

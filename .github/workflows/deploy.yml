@@ -26,11 +26,16 @@ jobs:
       # GitHub signs a token for this run, and ENAC-IT's LFS server accepts it
       # in place of a secret: it reads this repository and the data repository.
       id-token: write
-    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@98bde2cf65f94dfc4ac5301d6b22fa4829fb387b # v4.3.0
+    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@eb98afa2b3202df1af71f04b2d57c7b985070277 # v5.0.0
     secrets:
       token: ${{ secrets.CD_TOKEN }}
     with:
       skip_vulnerability_scan: false
+      # v5 re-tags an image whose build context did not change. The frontend
+      # image also holds the dataset, which build_args_script fetches from the
+      # data repository and git does not track here. A deploy after a data
+      # change must build it again.
+      reuse_unchanged_images: false
       org: epfl-eesd
       repo: modernmasonrydatabase
       build_context: '["./backend", "./frontend"]'

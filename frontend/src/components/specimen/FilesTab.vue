@@ -42,9 +42,9 @@
 
     <section class="cite">
       <h3 class="section-label">{{ t('specimen.files.citation') }}</h3>
-      <!-- handoff-Q7 (#16): no citation text for some references (ref 25). -->
+      <!-- A reference with no citation text in the References CSV (#16): EESD fills the cell when the paper is out. -->
       <p class="cite-text">
-        {{ reference?.citation ?? t('specimen.files.handoff-Q7-citation') }}
+        {{ reference?.citation ?? t('specimen.files.noCitation') }}
         <a v-if="reference?.linkDocument" :href="reference.linkDocument">{{
           doi(reference.linkDocument)
         }}</a>
