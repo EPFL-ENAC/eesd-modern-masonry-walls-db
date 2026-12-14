@@ -973,6 +973,92 @@ fn csv_over_the_cell_cap_is_not_parsed() {
     }
 }
 
+/// A file keeps its first 1000 issues, and one more that tells so.
+#[test]
+fn issues_over_the_cap_of_a_file_are_not_kept() {
+    let more = "more than 1000 issues in this file: the others are not shown";
+    let curve = format!("02_fd_curve/fd_curve_{NAME}.csv");
+    let other = format!("03_envelope_Pavia/envelope_{NAME}_neg.csv");
+    let head = "drift [%],horizontal_force [kN]\n";
+    let bad = |n: usize| [head, &"1,x\n".repeat(n)].concat().into_bytes();
+    let of = |issues: &[Issue], file: &str| -> Vec<Issue> {
+        let mine = issues.iter().filter(|i| i.file.as_deref() == Some(file));
+        mine.cloned().collect()
+    };
+
+    // At the cap: each issue, and no more.
+    let mut bundle = starter();
+    bundle.insert(curve.clone(), bad(MAX_ISSUES_PER_FILE));
+    let issues = check(&bundle);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE);
+    assert!(issues.iter().all(|i| i.message == "expected 2 numbers"));
+
+    // Over the cap, and one issue in another file, which is kept.
+    bundle.insert(curve.clone(), bad(MAX_ISSUES_PER_FILE + 500));
+    bundle.insert(other.clone(), bad(1));
+    let issues = check(&bundle);
+    let mine = of(&issues, &curve);
+    assert_eq!(mine.len(), MAX_ISSUES_PER_FILE + 1);
+    for (n, i) in mine[..MAX_ISSUES_PER_FILE].iter().enumerate() {
+        assert_eq!(
+            (i.message.as_str(), i.row),
+            ("expected 2 numbers", Some(n as u32 + 2))
+        );
+    }
+    let last = mine.last().unwrap();
+    assert_eq!(last.message, more);
+    assert_eq!((last.row, last.severity), (None, "error"));
+    assert_eq!((last.column.as_ref(), last.value.as_ref()), (None, None));
+    let others = of(&issues, &other);
+    assert_eq!(others.len(), 2, "{others:?}");
+    assert_eq!(issues.len(), mine.len() + others.len());
+
+    // The Database CSV: the specimens after the cap are still known, so the
+    // photo of the last one is accepted.
+    let mut ex = example();
+    for flag in ["F-d data", "Env curve", "Bil curve"] {
+        ex[col(flag)] = "No".into();
+    }
+    ex[N_ID] = "7".into();
+    let mut all = HEADER.clone();
+    for i in 0..MAX_ISSUES_PER_FILE + 100 {
+        let mut row = ex.clone();
+        row[SPECIMEN] = format!("{NAME}-{i}");
+        all.push(row);
+    }
+    let mut b = Kit::from([(DATABASE_CSV.to_string(), csv(&all))]);
+    let last = MAX_ISSUES_PER_FILE + 99;
+    b.insert(
+        format!("07_fig_setup/fig_setup_{NAME}-{last}.jpg"),
+        JPEG.to_vec(),
+    );
+    let issues = check(&b);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE + 1, "{:?}", issues.last());
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.file.as_deref() == Some(DATABASE_CSV))
+    );
+    // Two issues for each row: the N_id, and a warning for the flag.
+    assert!(issues[0].message.starts_with("leave N_id"));
+    assert_eq!(issues[MAX_ISSUES_PER_FILE - 1].row, Some(504));
+    assert_eq!(issues.last().unwrap().message, more);
+
+    // The References CSV.
+    let rows = vec![reference("Doe2027", ""); MAX_ISSUES_PER_FILE + 2];
+    let mut b = starter();
+    b.insert(REFERENCES_CSV.into(), refs(&rows));
+    let issues = check(&b);
+    assert_eq!(issues.len(), MAX_ISSUES_PER_FILE + 1);
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.file.as_deref() == Some(REFERENCES_CSV))
+    );
+    assert_eq!(issues[0].message, "Reference ID repeated in the file");
+    assert_eq!(issues.last().unwrap().message, more);
+}
+
 /// A JPEG is decoded at a reduced scale only when both sides allow it. A
 /// narrow photo is decoded at full scale: the cap of 80 MB of pixels refuses
 /// it under 50 megapixels.

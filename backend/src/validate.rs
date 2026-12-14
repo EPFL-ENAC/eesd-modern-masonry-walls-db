@@ -62,6 +62,10 @@ const MAX_CSV_CELLS: usize = 1_000_000;
 /// The most bytes of a Git LFS pointer: the validator reads a pointer whole.
 /// A pointer of Git LFS is under 200 bytes.
 const MAX_POINTER_BYTES: u64 = 1024;
+/// The most issues that one file keeps. The list of issues is in memory, and
+/// then in the answer: a curve CSV with an issue on each of 493 447 rows took
+/// 304 MiB.
+const MAX_ISSUES_PER_FILE: usize = 1000;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
@@ -287,7 +291,7 @@ fn parse_capped(text: &str, max_cells: usize) -> Result<Option<Vec<Vec<String>>>
 fn submitted_rows(
     text: &str,
     path: &str,
-    issues: &mut Vec<Issue>,
+    issues: &mut Issues,
 ) -> Result<Option<Vec<Vec<String>>>, String> {
     let rows = parse_capped(text, MAX_CSV_CELLS)?;
     if rows.is_none() {
@@ -340,6 +344,40 @@ fn issue(message: impl Into<String>, file: &str) -> Issue {
         column: None,
         value: None,
         severity: "error",
+    }
+}
+
+/// The issues of a check. A file keeps its first `MAX_ISSUES_PER_FILE`
+/// issues, then gets one issue that tells so. The next ones are dropped.
+#[derive(Default)]
+struct Issues {
+    list: Vec<Issue>,
+    /// File -> the issues that the checks gave for it.
+    counts: HashMap<String, usize>,
+}
+
+impl Issues {
+    fn push(&mut self, new: Issue) {
+        let file = new.file.as_deref().unwrap_or_default();
+        if !self.counts.contains_key(file) {
+            self.counts.insert(file.to_string(), 0);
+        }
+        let count = self.counts.get_mut(file).expect("inserted");
+        *count = count.saturating_add(1);
+        if *count <= MAX_ISSUES_PER_FILE {
+            self.list.push(new);
+        } else if *count == MAX_ISSUES_PER_FILE + 1 {
+            let message = format!(
+                "more than {MAX_ISSUES_PER_FILE} issues in this file: the others are not shown"
+            );
+            self.list.push(issue(message, file));
+        }
+    }
+
+    /// True when the file keeps no more issues: its checks can stop.
+    fn full(&self, file: &str) -> bool {
+        let full = |&n: &usize| n > MAX_ISSUES_PER_FILE;
+        self.counts.get(file).is_some_and(full)
     }
 }
 
@@ -487,7 +525,7 @@ type Files<'a> = BTreeMap<&'a str, &'a Path>;
 
 /// The bytes of a submitted CSV. A CSV over `MAX_CSV_BYTES` is not read: it
 /// gets an issue, and None tells the caller to skip its checks.
-fn read(files: &Files, path: &str, issues: &mut Vec<Issue>) -> Result<Option<Vec<u8>>, String> {
+fn read(files: &Files, path: &str, issues: &mut Issues) -> Result<Option<Vec<u8>>, String> {
     let failed = |e: std::io::Error| format!("could not read {path}: {e}");
     let file = std::fs::File::open(files[path]).map_err(failed)?;
     let size = file.metadata().map_err(failed)?.len();
@@ -540,7 +578,7 @@ pub fn check_submission(
         )]);
     }
     let ds = Dataset::new(dataset_csv, references_csv)?;
-    let mut issues = Vec::new();
+    let mut issues = Issues::default();
     let mut submitted = HashSet::new();
     if files.contains_key(REFERENCES_CSV)
         && let Some(data) = read(&files, REFERENCES_CSV, &mut issues)?
@@ -564,7 +602,7 @@ pub fn check_submission(
             check_curve(path, &data, &mut issues)?;
         }
     }
-    Ok(issues)
+    Ok(issues.list)
 }
 
 /// The optional References CSV: one row per new reference, Nref blank.
@@ -572,7 +610,7 @@ pub fn check_submission(
 fn check_references(
     data: &[u8],
     ds: &Dataset,
-    issues: &mut Vec<Issue>,
+    issues: &mut Issues,
 ) -> Result<HashSet<String>, String> {
     let f = REFERENCES_CSV;
     let mut ids = HashSet::new();
@@ -623,7 +661,7 @@ fn check_database(
     data: &[u8],
     ds: &Dataset,
     submitted: &HashSet<String>,
-    issues: &mut Vec<Issue>,
+    issues: &mut Issues,
 ) -> Result<Option<Specimens>, String> {
     let f = DATABASE_CSV;
     let at = |message: String, row: usize, j: usize, value: Option<&str>, severity| Issue {
@@ -725,7 +763,7 @@ fn check_database(
 }
 
 /// Rule 10: flags <-> curve files, both ways.
-fn check_files(files: &Files, specimens: &Specimens, ds: &Dataset, issues: &mut Vec<Issue>) {
+fn check_files(files: &Files, specimens: &Specimens, ds: &Dataset, issues: &mut Issues) {
     let yes = |row: &[String], flag: usize| strip(&row[ds.flags[flag]]) == "Yes";
     // path -> (specimen, flag)
     let mut expected: HashMap<String, (usize, usize)> = HashMap::new();
@@ -822,7 +860,7 @@ fn check_photos(
     files: &Files,
     specimens: &Specimens,
     ds: &Dataset,
-    issues: &mut Vec<Issue>,
+    issues: &mut Issues,
 ) -> Result<(), String> {
     let mut originals: HashMap<(&str, &str), &str> = HashMap::new();
     let mut webs = Vec::new();
@@ -923,7 +961,7 @@ fn check_photos(
 }
 
 /// Rule 11: header, at least 2 rows, 2 floats per row.
-fn check_curve(path: &str, data: &[u8], issues: &mut Vec<Issue>) -> Result<(), String> {
+fn check_curve(path: &str, data: &[u8], issues: &mut Issues) -> Result<(), String> {
     let Some(text) = decode(data) else {
         issues.push(issue("not UTF-8", path));
         return Ok(());
@@ -946,6 +984,9 @@ fn check_curve(path: &str, data: &[u8], issues: &mut Vec<Issue>) -> Result<(), S
     // As in Python, the rows after the first one, even when the header comes
     // after a blank line.
     for (i, r) in rows.iter().enumerate().skip(1).filter(|(_, r)| !blank(r)) {
+        if issues.full(path) {
+            break;
+        }
         if r.len() != 2 || !r.iter().all(|c| is_float(c)) {
             issues.push(Issue {
                 row: Some(i as u32 + 1),
