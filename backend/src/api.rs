@@ -51,9 +51,10 @@ const JOB_TTL: Duration = Duration::from_secs(3600);
 const UPLOAD_TTL: Duration = Duration::from_secs(1800);
 const MAX_UPLOADS: usize = 2;
 /// The checks of the validator that run at the same time, for `/validate`
-/// and for the jobs together. One check holds one CSV in memory, up to
-/// 101 MiB for a CSV at the caps, and the pod has 512 MiB. A request over
-/// this number waits: its files are on disk.
+/// and for the jobs together. One check holds one CSV and the issues in
+/// memory, and the pod has 512 MiB: a curve at the caps took 93 MiB without
+/// an issue, and 304 MiB with an issue on each row. A request over this
+/// number waits: its files are on disk.
 const MAX_CHECKS: usize = 2;
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;

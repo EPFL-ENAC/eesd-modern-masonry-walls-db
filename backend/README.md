@@ -144,11 +144,12 @@ parts. See [Kept uploads](#kept-uploads).
 The CPU work (archives, validator, photos, hashes) runs on blocking threads.
 
 The service runs 2 checks of the validator at the same time (`MAX_CHECKS`),
-for `/validate` and for the jobs together. One check holds one CSV in
-memory, up to 101 MiB for a CSV at the caps. A request over this number is
-not refused: it waits for a check to end, with its files on disk. The wait
-has no time limit of its own, and the intake of the uploads has no such
-limit.
+for `/validate` and for the jobs together. One check holds one CSV and the
+issues in memory: see [Memory of the caps](#memory-of-the-caps). A request
+over this number is not refused: it waits for a check to end, with its files
+on disk. The wait has no time limit of its own, and the intake of the
+uploads has no such limit. The permit ends with the check: the answer with
+the issues is built after it.
 
 ### Jobs
 
@@ -402,6 +403,15 @@ from the musl image and not from a pod.
 | Commas only | 412 MiB | 51 MiB |
 | Line ends only | 412 MiB | 51 MiB |
 | A normal submission, for comparison | 11 MiB | 11 MiB |
+
+The same command on a curve CSV that passes the two caps. The number of
+issues has no cap, and the peak counts the JSON that the command prints:
+
+| Content of the CSV | Issues | Peak |
+| --- | --- | --- |
+| 499 990 lines `1,2` (2.0 MiB) | 0 on the curve | 93 MiB |
+| 499 990 lines `1,x` (2.0 MiB) | 499 990 | 267 MiB |
+| 493 447 lines `1,` and 30 letters (16 MiB) | 493 447 | 304 MiB |
 
 `eesd-import web PHOTO 1920 OUT` on a PNG of 50 megapixels (10000 x 5000),
 with the pixel cap only. Each file is under 1 MB:
