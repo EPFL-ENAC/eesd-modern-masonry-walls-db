@@ -1059,6 +1059,60 @@ fn issues_over_the_cap_of_a_file_are_not_kept() {
     assert_eq!(issues.last().unwrap().message, more);
 }
 
+/// A check keeps its first 10 000 issues, and one more without a file that
+/// tells so. It then stops: it does not read the next curves.
+#[test]
+fn issues_over_the_cap_of_a_check_are_not_kept() {
+    let head = "drift [%],horizontal_force [kN]\n";
+    let bad = [head, &"1,x\n".repeat(MAX_ISSUES_PER_FILE - 1)].concat();
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    let mut add = |path: String, data: Option<&[u8]>| {
+        let local = dir.path().join(format!("file-{}", files.len()));
+        if let Some(data) = data {
+            std::fs::write(&local, data).unwrap();
+        }
+        files.push((path, local));
+    };
+    let database = &starter()[DATABASE_CSV];
+    add(DATABASE_CSV.into(), Some(database));
+    // 10 curves with 1000 issues each: 1 issue of the file name and 999 of
+    // the rows. With the issue of the name of the last curve below, that is
+    // 10 001 issues.
+    for n in 0..10 {
+        add(
+            format!("02_fd_curve/fd_curve_a{n:02}.csv"),
+            Some(bad.as_bytes()),
+        );
+    }
+    // The local file of the last curve does not exist: a read gives `Err`.
+    add("06_bilinear_curve_EPFL/bilinear_z_neg.csv".into(), None);
+    let issues = check_submission(&files, &DATASET, None).unwrap();
+    assert_eq!(issues.len(), MAX_ISSUES + 1);
+    let kept = &issues[..MAX_ISSUES];
+    assert!(
+        kept.iter()
+            .all(|i| i.file.is_some() && !i.message.starts_with("more than"))
+    );
+    let last = issues.last().unwrap();
+    assert_eq!(
+        last.message,
+        "more than 10000 issues in this submission: the others are not shown"
+    );
+    assert_eq!(
+        (last.file.as_ref(), last.row, last.severity),
+        (None, None, "error")
+    );
+    // The control: with one curve less, the check is under the cap, and
+    // reads the last curve.
+    files.remove(10);
+    assert!(
+        check_submission(&files, &DATASET, None)
+            .unwrap_err()
+            .contains("could not read")
+    );
+}
+
 /// A JPEG is decoded at a reduced scale only when both sides allow it. A
 /// narrow photo is decoded at full scale: the cap of 80 MB of pixels refuses
 /// it under 50 megapixels.

@@ -66,6 +66,9 @@ const MAX_POINTER_BYTES: u64 = 1024;
 /// then in the answer: a curve CSV with an issue on each of 493 447 rows took
 /// 304 MiB.
 const MAX_ISSUES_PER_FILE: usize = 1000;
+/// The most issues that a check keeps for all the files. An upload has up to
+/// 5000 files: 4999 curves of 4 KB with 1001 issues each took 1864 MiB.
+const MAX_ISSUES: usize = 10_000;
 /// The upload globs without Git LFS: the photos are skipped with a warning.
 pub const ALLOW: [&str; 8] = [
     DATABASE_CSV,
@@ -348,16 +351,34 @@ fn issue(message: impl Into<String>, file: &str) -> Issue {
 }
 
 /// The issues of a check. A file keeps its first `MAX_ISSUES_PER_FILE`
-/// issues, then gets one issue that tells so. The next ones are dropped.
+/// issues, then gets one issue that tells so. The check keeps `MAX_ISSUES`
+/// issues, then one issue without a file that tells so. The next ones are
+/// dropped.
 #[derive(Default)]
 struct Issues {
     list: Vec<Issue>,
     /// File -> the issues that the checks gave for it.
     counts: HashMap<String, usize>,
+    /// True when the check keeps no more issues.
+    done: bool,
 }
 
 impl Issues {
     fn push(&mut self, new: Issue) {
+        if self.done {
+            return;
+        }
+        if self.list.len() >= MAX_ISSUES {
+            self.done = true;
+            let message = format!(
+                "more than {MAX_ISSUES} issues in this submission: the others are not shown"
+            );
+            self.list.push(Issue {
+                file: None,
+                ..issue(message, "")
+            });
+            return;
+        }
         let file = new.file.as_deref().unwrap_or_default();
         if !self.counts.contains_key(file) {
             self.counts.insert(file.to_string(), 0);
@@ -377,7 +398,7 @@ impl Issues {
     /// True when the file keeps no more issues: its checks can stop.
     fn full(&self, file: &str) -> bool {
         let full = |&n: &usize| n > MAX_ISSUES_PER_FILE;
-        self.counts.get(file).is_some_and(full)
+        self.done || self.counts.get(file).is_some_and(full)
     }
 }
 
@@ -595,6 +616,10 @@ pub fn check_submission(
         check_photos(&files, &specimens, &ds, &mut issues)?;
     }
     for path in files.keys() {
+        // No more issue is kept: the other curves are not read.
+        if issues.done {
+            break;
+        }
         if CURVE_FOLDERS.iter().any(|f| f.0 == top(path))
             && path.ends_with(".csv")
             && let Some(data) = read(&files, path, &mut issues)?
