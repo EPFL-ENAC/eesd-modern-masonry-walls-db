@@ -67,7 +67,9 @@ parts. See [Kept uploads](#kept-uploads).
    after 30 requests in 60 s on `/limits`, `/validate` and
    `POST /contributions`, and after 10 contributions in one hour. The polls
    of a job do not count. The client is the last `X-Forwarded-For` entry,
-   else the peer address.
+   else the peer address. The upload caps are in [Settings](#settings).
+   Two more caps are constants of the code: a CSV is 16 MiB and 1 000 000
+   cells at most, and a photo is 50 megapixels at most (see steps 3 and 5).
 2. Intake (`src/upload.rs`). Each `files` part goes to a file in a temporary
    folder while it arrives. A `.zip`, `.tar.gz` or `.tgz` part is expanded one
    entry at a time, then removed. The rules are those of
@@ -78,8 +80,8 @@ parts. See [Kept uploads](#kept-uploads).
    [The two validators](#the-two-validators). The reference dataset and its
    References CSV come from the raw URL of the base branch. The service
    keeps them for 600 s. A failed refresh keeps the old copy. `/validate`
-   answers 503 when it has no copy. The validator has two caps of its own,
-   because the upload caps let a file of 1 GiB in:
+   answers 503 when it has no copy. The validator has these caps of its
+   own, because the upload caps let a file of 1 GiB in:
    - A CSV of the submission (the Database CSV, the References CSV, each
      curve) is 16 MiB at most. The largest CSV of the dataset is 227 KB. The
      validator reads the size before the content. It does not read a larger
@@ -91,7 +93,8 @@ parts. See [Kept uploads](#kept-uploads).
      took 672 MiB in the reader, and takes 101 MiB with this cap. The reader
      stops at the cap and gives the error issue
      `CSV too large: more than 1000000 cells`. The checks of that file do
-     not run.
+     not run. For the Database CSV (76 columns), that is 13 153 specimen
+     rows.
    - A photo is 50 megapixels at most (width x height). The largest photo of
      the dataset is 8177 x 4921 (40.2 megapixels). The validator reads the
      size from the header only: the IHDR chunk of a PNG, the SOF segment of a
