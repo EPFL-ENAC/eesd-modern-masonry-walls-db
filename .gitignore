@@ -9,3 +9,8 @@ lefthook-local.yml
 .playwright-mcp/
 frontend/public/data/
 frontend/src/assets/data/*.json
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
