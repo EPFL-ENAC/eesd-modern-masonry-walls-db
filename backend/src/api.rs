@@ -51,11 +51,12 @@ const JOB_TTL: Duration = Duration::from_secs(3600);
 const UPLOAD_TTL: Duration = Duration::from_secs(1800);
 const MAX_UPLOADS: usize = 2;
 /// The permits of the heavy work of the process: the memory budget of a pod
-/// of 512 MiB. A check of the validator takes 1 permit (up to 112 MiB for a
-/// CSV at the caps). The photo conversion of a job takes all of them (up to
-/// 400 MiB for one photo at the caps). So two checks run at the same time,
-/// or one photo conversion alone. Work without a permit waits: its files are
-/// on disk.
+/// of 512 MiB. A check of the validator takes 1 permit: 112 MiB for a CSV at
+/// the caps, and more when the issues hold long values (the README has the
+/// numbers). The photo conversion of a job takes all of them (up to 418 MiB
+/// for one photo at the caps). So two checks run at the same time, or one
+/// photo conversion alone. Work without a permit waits: its files are on
+/// disk.
 const HEAVY_PERMITS: u32 = 2;
 /// Starlette's caps on the form fields that are not files.
 const MAX_FIELDS: usize = 1000;

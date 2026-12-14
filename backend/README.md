@@ -438,6 +438,12 @@ on the issues. The peak counts the JSON that the command prints:
 | A curve of 493 447 lines `1,` and 30 letters (16 MiB) | 493 447 | 304 MiB | 1001 | 112 MiB |
 | 4999 curves of 1001 lines `1,x` (20 MB in all) | 5 004 001 | 1864 MiB | 10 001 | 19 MiB |
 
+The caps count the issues, not their bytes. An issue of a curve holds its
+row, and a cell can hold 131 072 characters. With curves of 16 MiB that hold
+128 rows of `1,` and 131 000 letters, each curve adds 128 issues and about
+27 MiB to the peak: 204 MiB for 5 curves, 381 MiB for 10 and 650 MiB for
+20. The upload cap of 2 GiB is the only limit of this case.
+
 `eesd-import web PHOTO 1920 OUT` on a PNG of 50 megapixels (10000 x 5000),
 with the pixel cap only. Each file is under 1 MB:
 
@@ -488,13 +494,27 @@ caps, for the 1920 px version (the 512 px version takes less in each row):
 | 2288 x 11654 (26.7 megapixels) | full scale, 80 MB | 285 MiB | 363 MiB |
 | 1920 x 13888 (26.7 megapixels, not resized) | full scale, 80 MB | 271 MiB | 348 MiB |
 
-The worst case that remains is the photo conversion of a progressive 4:4:4
-JPEG of 3840 x 13020: 399.7 MiB (419 119 104 bytes, the highest of 3 runs).
-It is 0.3 MiB under 400 MiB. The decoder holds the DCT coefficients of the
-whole image (300 MB for 50 megapixels at 4:4:4), at any scale. Only the
-pixel cap bounds them, not the cap of 80 MB. A photo conversion runs alone
-(see `HEAVY_PERMITS`), so no check adds to this number. Two checks at the
-same time take up to 112 MiB each.
+The same JPEG of 50 megapixels at 4:4:4 with an EXIF orientation of 6 (a
+rotation of 90 degrees, which makes one more copy of the pixels):
+
+| JPEG | 1920 px | 512 px |
+| --- | --- | --- |
+| 13020 x 3840 | 417.8 MiB | 320.0 MiB |
+| 7680 x 6510 | 403.2 MiB | 301.7 MiB |
+| 3840 x 13020 | 386.0 MiB | 314.4 MiB |
+
+Two cases remain that the caps do not bound under 400 MiB.
+
+- A check with long values in its issues (see above): 650 MiB for 20 curves
+  of 16 MiB, and more with more curves. Two such checks can run at the same
+  time.
+- The photo conversion of a progressive 4:4:4 JPEG of 50 megapixels: 417.8
+  MiB with a rotation, 399.7 MiB without (3840 x 13020). The decoder holds
+  the DCT coefficients of the whole image (300 MB for 50 megapixels at
+  4:4:4), at any scale. Only the pixel cap bounds them: the photo is decoded
+  at 1/2 scale to 37.5 MB, so a lower cap than 80 MB does not change it. A
+  photo conversion runs alone (see `HEAVY_PERMITS`), so no check adds to
+  this number.
 
 ### Local benchmark (2026-12-10, Docker Desktop on an Apple M-series, linux/arm64)
 
