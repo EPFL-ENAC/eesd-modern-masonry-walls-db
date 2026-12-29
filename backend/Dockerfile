@@ -1,6 +1,6 @@
 # Images are pinned by digest: a tag can move to other content. Dependabot
 # (docker) updates tag and digest together.
-FROM rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
+FROM rust:1.100.1-alpine3.24@sha256:8dff9d92dbf2ec89a5f1dca2cc9f1e8fff245268023e8697a1c219c5c175f31d AS build
 # mozjpeg, libwebp and aws-lc compile C and assembly code.
 RUN apk add --no-cache musl-dev gcc g++ make cmake nasm perl linux-headers
 WORKDIR /src
